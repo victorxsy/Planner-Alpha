@@ -1,5 +1,6 @@
 "use client";
 
+import { LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarView } from "@/components/planner/CalendarView";
 import { DashboardView } from "@/components/planner/DashboardView";
@@ -9,12 +10,49 @@ import { JournalingView } from "@/components/planner/JournalingView";
 import { RewardsView } from "@/components/planner/RewardsView";
 import { Sidebar } from "@/components/planner/Sidebar";
 import type { CalendarItem, GoalGroup, GoalGroupId, JournalEntry, RewardItem, Tab } from "@/components/planner/types";
+import {
+  deleteReflection,
+  deleteTask,
+  deleteTimeBlock,
+  fetchProfile,
+  fetchReflections,
+  fetchTasksByDate,
+  fetchTimeBlocksByDate,
+  insertReflection,
+  insertTask,
+  insertTimeBlock,
+  updateProfilePoints,
+  updateReflectionResponse,
+  updateTaskStatus,
+  updateTimeBlockStatus,
+  type ReflectionRecord,
+  type TaskRecord,
+  type TimeBlockRecord,
+} from "@/lib/plannerApi";
 
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric",
   day: "numeric",
   weekday: "long",
 });
+
+const goalGroupMeta: Array<{ id: GoalGroupId; title: string; description: string }> = [
+  { id: "short-term", title: "短期目标", description: "今天或本周就能推进的任务" },
+  { id: "temporary", title: "临时任务", description: "临时插入但仍要落地的事项" },
+  { id: "long-term", title: "长期大目标", description: "持续推进的方向性计划" },
+];
+
+const initialRewards: RewardItem[] = [
+  { id: "r1", name: "看一部电影", points: 500 },
+  { id: "r2", name: "买一杯喜欢的咖啡", points: 200 },
+  { id: "r3", name: "晚上提前休息 30 分钟", points: 150 },
+];
+
+const aiAdviceSamples = [
+  "你已经把感受说得很清楚了。下一步不要追求做很多，只选一个 20 分钟内能完成的小动作，把情绪转成推进感。",
+  "这条记录说明你对自己的节奏有感知。明天先守住上午最重要的一段专注，再把杂事集中到一个时间块处理。",
+  "你现在最需要的不是更满的计划，而是更稳的节奏。把最重要的任务提前，并给自己留出恢复空间。",
+];
 
 function formatDateKey(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -83,82 +121,57 @@ function deriveCalendarStatus(item: CalendarItem, selectedDate: string, todayKey
   return "未开始" as const;
 }
 
-function getInitialGoalsByDate(todayKey: string) {
-  const initialGoals: GoalGroup[] = [
-    {
-      id: "short-term",
-      title: "短期目标",
-      description: "今天或本周就能推进的任务",
-      items: [
-        { id: "g1", title: "晨间阅读 20 分钟", detail: "先让注意力进入状态", checked: true, points: 10 },
-        { id: "g2", title: "背诵 30 个英语单词", detail: "覆盖 CET-6 高频词", checked: true, points: 15 },
-        { id: "g3", title: "晚间拉伸", detail: "放松肩颈和腰背", checked: false, points: 10 },
-      ],
-    },
-    {
-      id: "temporary",
-      title: "临时任务",
-      description: "临时插入但仍要落地的事项",
-      items: [
-        { id: "t1", title: "整理项目需求文档", detail: "补齐接口与页面说明", checked: false, points: 20 },
-        { id: "t2", title: "复盘昨日会议记录", detail: "提炼下一步行动", checked: false, points: 15 },
-      ],
-    },
-    {
-      id: "long-term",
-      title: "长期大目标",
-      description: "持续推进的方向性计划",
-      items: [
-        { id: "l1", title: "大二通过 CET-6", detail: "距离考试还有 116 天", checked: false, points: 40, progress: 64, tone: "bg-teal-600" },
-        { id: "l2", title: "完成 AI 全栈项目", detail: "已完成 6 / 10 个里程碑", checked: false, points: 60, progress: 60, tone: "bg-sky-500" },
-        { id: "l3", title: "建立个人作品集", detail: "计划于 10 月开始", checked: false, points: 30, progress: 20, tone: "bg-amber-500" },
-      ],
-    },
-  ];
-
-  return { [todayKey]: initialGoals };
+function buildGoalGroups(tasks: TaskRecord[]): GoalGroup[] {
+  return goalGroupMeta.map((group) => ({
+    ...group,
+    items: tasks
+      .filter((item) => item.groupId === group.id)
+      .map((item) => ({ id: item.id, title: item.title, checked: item.checked, points: item.points })),
+  }));
 }
 
-function getInitialCalendarByDate(todayKey: string) {
-  const initialCalendar: CalendarItem[] = [
-    { id: "c1", time: "08:30 - 09:00", title: "晨间规划与阅读", detail: "整理今日重点，阅读产品设计文章", status: "已完成", color: "green", category: "学习", completed: true, points: 10, date: todayKey },
-    { id: "c2", time: "09:00 - 10:30", title: "AI 全栈项目开发", detail: "完成 Planner 首页交互原型", status: "进行中", color: "teal", category: "工作", completed: false, points: 25, date: todayKey },
-    { id: "c3", time: "11:00 - 12:00", title: "CET-6 英语学习", detail: "精读练习：科技与社会", status: "未开始", color: "slate", category: "学习", completed: false, points: 15, date: todayKey },
-    { id: "c4", time: "14:00 - 15:30", title: "课程：机器学习", detail: "完成第三章课后习题", status: "未开始", color: "slate", category: "学习", completed: false, points: 20, date: todayKey },
-    { id: "c5", time: "20:30 - 21:00", title: "晚间反思", detail: "记录今天的收获与情绪", status: "未开始", color: "slate", category: "生活", completed: false, points: 10, date: todayKey },
-  ];
+function buildCalendarItems(records: TimeBlockRecord[], selectedDate: string, todayKey: string, nowMinutes: number): CalendarItem[] {
+  return records.map((item) => {
+    const time = `${item.startTime} - ${item.endTime}`;
+    const color = item.category === "工作" || item.category === "运动" ? "green" : item.category === "学习" ? "teal" : "slate";
+    const completed = item.status === "completed";
+    const baseItem: CalendarItem = {
+      id: item.id,
+      time,
+      title: item.title,
+      status: "未开始",
+      color,
+      category: item.category,
+      completed,
+      points: item.points,
+      date: item.date,
+    };
 
-  return { [todayKey]: initialCalendar };
+    return {
+      ...baseItem,
+      status: deriveCalendarStatus(baseItem, selectedDate, todayKey, nowMinutes),
+    };
+  });
 }
 
-const initialJournalEntries: JournalEntry[] = [
-  {
-    id: "j1",
-    date: "9月1日 · 22:14",
-    mood: "🙂",
-    text: "今天完成了项目首页的核心布局，虽然中间有点卡住，但拆解问题后很快找到了方向。",
-    advice: "你做得很好：先拆解再行动是今天最值得保留的工作方式。明天可以为调试预留一段缓冲时间。",
-  },
-  {
-    id: "j2",
-    date: "8月31日 · 21:48",
-    mood: "🌤️",
-    text: "上午的学习效率很高，下午被一些临时消息打断了几次。",
-    advice: "试着为消息设置固定处理时段，把完整的注意力留给深度任务。",
-  },
-];
+function buildJournalEntries(records: ReflectionRecord[]): JournalEntry[] {
+  return records.map((item) => ({
+    id: item.id,
+    date: item.date,
+    mood: item.emoji,
+    text: item.content,
+    advice: item.aiResponse || "AI 参谋思考中...",
+    pending: !item.aiResponse,
+  }));
+}
 
-const initialRewards: RewardItem[] = [
-  { id: "r1", name: "看一部电影", points: 500 },
-  { id: "r2", name: "买一杯喜欢的咖啡", points: 200 },
-  { id: "r3", name: "晚上提前休息 30 分钟", points: 150 },
-];
-
-const aiAdviceSamples = [
-  "你已经把感受说得很清楚了。下一步不要追求做很多，只选一个 20 分钟内能完成的小动作，把情绪转成推进感。",
-  "这条记录说明你对自己的节奏有感知。明天先守住上午最重要的一段专注，再把杂事集中到一个时间块处理。",
-  "你现在最需要的不是更满的计划，而是更稳的节奏。把最重要的任务提前，并给自己留出恢复空间。",
-];
+function splitTimeRange(timeRange: string) {
+  const [startTime, endTime] = timeRange.replace(/\s*/g, "").split("-");
+  if (!startTime || !endTime) {
+    return null;
+  }
+  return { startTime, endTime };
+}
 
 export default function Home() {
   const today = new Date();
@@ -167,14 +180,19 @@ export default function Home() {
 
   const [activeTab, setActiveTab] = useState<Tab>("dashboard");
   const [selectedDate, setSelectedDate] = useState(todayKey);
-  const [score, setScore] = useState(1280);
-  const [goalsByDate, setGoalsByDate] = useState<Record<string, GoalGroup[]>>(() => getInitialGoalsByDate(todayKey));
-  const [calendarByDate, setCalendarByDate] = useState<Record<string, CalendarItem[]>>(() => getInitialCalendarByDate(todayKey));
-  const [journalEntries, setJournalEntries] = useState(initialJournalEntries);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [score, setScore] = useState(0);
+  const [goalsByDate, setGoalsByDate] = useState<Record<string, GoalGroup[]>>({});
+  const [calendarByDate, setCalendarByDate] = useState<Record<string, TimeBlockRecord[]>>({});
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
   const [rewards, setRewards] = useState(initialRewards);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  const [initializing, setInitializing] = useState(true);
+  const [dateLoading, setDateLoading] = useState(false);
+  const [loadedDates, setLoadedDates] = useState<Record<string, boolean>>({});
   const toastTimer = useRef<number | null>(null);
+  const skipScoreSyncRef = useRef(true);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -183,6 +201,82 @@ export default function Home() {
 
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrap() {
+      try {
+        const [profile, tasks, timeBlocks, reflections] = await Promise.all([
+          fetchProfile(),
+          fetchTasksByDate(todayKey),
+          fetchTimeBlocksByDate(todayKey),
+          fetchReflections(),
+        ]);
+
+        if (cancelled) {
+          return;
+        }
+
+        setProfileId(profile.id);
+        setScore(profile.totalPoints);
+        setGoalsByDate({ [todayKey]: buildGoalGroups(tasks) });
+        setCalendarByDate({ [todayKey]: timeBlocks });
+        setJournalEntries(buildJournalEntries(reflections));
+        setLoadedDates({ [todayKey]: true });
+      } catch {
+        if (!cancelled) {
+          setToast("加载 Supabase 数据失败，请检查配置或表结构");
+        }
+      } finally {
+        if (!cancelled) {
+          setInitializing(false);
+        }
+      }
+    }
+
+    bootstrap();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [todayKey]);
+
+  useEffect(() => {
+    if (initializing || loadedDates[selectedDate]) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadForDate() {
+      setDateLoading(true);
+      try {
+        const [tasks, timeBlocks] = await Promise.all([fetchTasksByDate(selectedDate), fetchTimeBlocksByDate(selectedDate)]);
+        if (cancelled) {
+          return;
+        }
+
+        setGoalsByDate((current) => ({ ...current, [selectedDate]: buildGoalGroups(tasks) }));
+        setCalendarByDate((current) => ({ ...current, [selectedDate]: timeBlocks }));
+        setLoadedDates((current) => ({ ...current, [selectedDate]: true }));
+      } catch {
+        if (!cancelled) {
+          setToast("切换日期时加载数据失败");
+        }
+      } finally {
+        if (!cancelled) {
+          setDateLoading(false);
+        }
+      }
+    }
+
+    loadForDate();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initializing, loadedDates, selectedDate]);
 
   useEffect(() => {
     if (!toast) {
@@ -206,65 +300,25 @@ export default function Home() {
   }, [toast]);
 
   useEffect(() => {
-    setGoalsByDate((current) => {
-      if (current[selectedDate]) {
-        return current;
-      }
+    if (!profileId) {
+      return;
+    }
 
-      const previousDate = formatDateKey(getDateOffset(new Date(`${selectedDate}T00:00:00`), -1));
-      const previousGoals = current[previousDate];
-      const baseGroups = current[todayKey] ?? getInitialGoalsByDate(todayKey)[todayKey];
+    if (skipScoreSyncRef.current) {
+      skipScoreSyncRef.current = false;
+      return;
+    }
 
-      const nextGroups = baseGroups.map((group) => {
-        if (group.id !== "temporary") {
-          return {
-            ...group,
-            items: group.items.map((item) => ({ ...item, checked: false, carriedOver: false, sourceDate: undefined })),
-          };
-        }
-
-        const carriedItems =
-          previousGoals
-            ?.find((itemGroup) => itemGroup.id === "temporary")
-            ?.items.filter((item) => !item.checked)
-            .map((item) => ({
-              ...item,
-              id: `${item.id}-carry-${selectedDate}`,
-              checked: false,
-              carriedOver: true,
-              sourceDate: previousDate,
-              detail: `从 ${getDisplayLabel(previousDate, todayKey, tomorrowKey)} 顺延 · ${item.detail}`,
-            })) ?? [];
-
-        const currentTemplate = baseGroups.find((itemGroup) => itemGroup.id === "temporary")?.items ?? [];
-
-        return {
-          ...group,
-          items: [...carriedItems, ...currentTemplate.map((item) => ({ ...item, checked: false }))],
-        };
-      });
-
-      return { ...current, [selectedDate]: nextGroups };
+    void updateProfilePoints(profileId, score).catch(() => {
+      setToast("积分同步失败，稍后会再次以当前状态为准");
     });
-
-    setCalendarByDate((current) => {
-      if (current[selectedDate]) {
-        return current;
-      }
-
-      return { ...current, [selectedDate]: [] };
-    });
-  }, [selectedDate, todayKey, tomorrowKey]);
+  }, [profileId, score]);
 
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const selectedDateLabel = getDisplayLabel(selectedDate, todayKey, tomorrowKey);
-  const goals = goalsByDate[selectedDate] ?? [];
+  const goals = goalsByDate[selectedDate] ?? buildGoalGroups([]);
   const calendarItems = useMemo(
-    () =>
-      (calendarByDate[selectedDate] ?? []).map((item) => ({
-        ...item,
-        status: deriveCalendarStatus(item, selectedDate, todayKey, nowMinutes),
-      })),
+    () => buildCalendarItems(calendarByDate[selectedDate] ?? [], selectedDate, todayKey, nowMinutes),
     [calendarByDate, nowMinutes, selectedDate, todayKey],
   );
 
@@ -273,95 +327,185 @@ export default function Home() {
     return Math.round((totalMinutes / 60) * 10) / 10;
   }, [calendarItems]);
 
-  const addGoalItem = (groupId: string, item: { title: string; detail?: string; points: number }) => {
-    const next = {
-      id: `${groupId}-${Date.now()}`,
-      title: item.title,
-      detail: item.detail?.trim() || "由你刚刚新建的任务",
-      checked: false,
-      points: item.points,
-      ...(groupId === "long-term" ? { progress: 10, tone: "bg-violet-500" } : {}),
-    };
+  const handleDateChange = (nextDate: string) => {
+    if (!nextDate || nextDate === selectedDate) {
+      return;
+    }
+    setSelectedDate(nextDate);
+  };
+
+  const addGoalItem = async (groupId: string, item: { title: string; detail?: string; points: number }) => {
+    try {
+      const created = await insertTask({ groupId, title: item.title, points: item.points, date: selectedDate });
+      setGoalsByDate((current) => {
+        const currentGroups = current[selectedDate] ?? buildGoalGroups([]);
+        return {
+          ...current,
+          [selectedDate]: currentGroups.map((group) =>
+            group.id === groupId ? { ...group, items: [{ id: created.id, title: created.title, checked: created.checked, points: created.points }, ...group.items] } : group,
+          ),
+        };
+      });
+      setToast(`已为${selectedDateLabel}添加任务，完成可得 ${item.points} 积分`);
+    } catch {
+      setToast("任务创建失败");
+    }
+  };
+
+  const toggleGoalItem = async (groupId: string, itemId: string) => {
+    const targetGroup = goals.find((group) => group.id === groupId);
+    const targetItem = targetGroup?.items.find((item) => item.id === itemId);
+    if (!targetItem) {
+      return;
+    }
+
+    const nextChecked = !targetItem.checked;
+    const pointsDelta = nextChecked ? targetItem.points : -targetItem.points;
 
     setGoalsByDate((current) => ({
       ...current,
       [selectedDate]: (current[selectedDate] ?? []).map((group) =>
-        group.id === groupId ? { ...group, items: [next, ...group.items] } : group,
+        group.id === groupId
+          ? { ...group, items: group.items.map((item) => (item.id === itemId ? { ...item, checked: nextChecked } : item)) }
+          : group,
       ),
     }));
-    setToast(`已为${selectedDateLabel}添加任务，完成可得 ${item.points} 积分`);
-  };
+    setScore((current) => current + pointsDelta);
 
-  const toggleGoalItem = (groupId: string, itemId: string) => {
-    let pointsDelta = 0;
-
-    setGoalsByDate((current) => ({
-      ...current,
-      [selectedDate]: (current[selectedDate] ?? []).map((group) => {
-        if (group.id !== groupId) {
-          return group;
-        }
-
-        return {
-          ...group,
-          items: group.items.map((item) => {
-            if (item.id !== itemId) {
-              return item;
-            }
-
-            const checked = !item.checked;
-            pointsDelta = checked ? item.points : -item.points;
-            return { ...item, checked };
-          }),
-        };
-      }),
-    }));
-
-    if (pointsDelta !== 0) {
-      setScore((current) => current + pointsDelta);
+    try {
+      await updateTaskStatus(itemId, nextChecked);
       setToast(pointsDelta > 0 ? `完成任务，积分 +${pointsDelta}！` : `取消完成，积分 ${pointsDelta}。`);
+    } catch {
+      setGoalsByDate((current) => ({
+        ...current,
+        [selectedDate]: (current[selectedDate] ?? []).map((group) =>
+          group.id === groupId
+            ? { ...group, items: group.items.map((item) => (item.id === itemId ? { ...item, checked: targetItem.checked } : item)) }
+            : group,
+        ),
+      }));
+      setScore((current) => current - pointsDelta);
+      setToast("任务状态同步失败");
     }
   };
 
-  const addCalendarItem = (item: Omit<CalendarItem, "id" | "status" | "date" | "completed">) => {
-    const next: CalendarItem = {
-      ...item,
-      id: `c-${Date.now()}`,
-      status: "未开始",
-      completed: false,
-      date: selectedDate,
-    };
+  const deleteGoalItem = async (groupId: string, itemId: string) => {
+    const targetGroup = goals.find((group) => group.id === groupId);
+    const targetItem = targetGroup?.items.find((item) => item.id === itemId);
+    if (!targetItem) {
+      return;
+    }
 
-    setCalendarByDate((current) => ({
+    const scoreDelta = targetItem.checked ? -targetItem.points : 0;
+    setGoalsByDate((current) => ({
       ...current,
-      [selectedDate]: [next, ...(current[selectedDate] ?? [])],
+      [selectedDate]: (current[selectedDate] ?? []).map((group) =>
+        group.id === groupId ? { ...group, items: group.items.filter((item) => item.id !== itemId) } : group,
+      ),
     }));
-    setToast(`已为${selectedDateLabel}添加时间块，完成可得 ${item.points} 积分`);
+    if (scoreDelta !== 0) {
+      setScore((current) => current + scoreDelta);
+    }
+
+    try {
+      await deleteTask(itemId);
+      setToast(`已删除任务：${targetItem.title}`);
+    } catch {
+      setGoalsByDate((current) => ({
+        ...current,
+        [selectedDate]: (current[selectedDate] ?? []).map((group) =>
+          group.id === groupId ? { ...group, items: [targetItem, ...group.items] } : group,
+        ),
+      }));
+      if (scoreDelta !== 0) {
+        setScore((current) => current - scoreDelta);
+      }
+      setToast("删除任务失败");
+    }
   };
 
-  const toggleCalendarComplete = (itemId: string) => {
-    let pointsDelta = 0;
+  const addCalendarItem = async (item: Omit<CalendarItem, "id" | "status" | "date" | "completed">) => {
+    const range = splitTimeRange(item.time);
+    if (!range) {
+      setToast("请输入正确的时间段，例如 10:00-11:30");
+      return;
+    }
+
+    try {
+      const created = await insertTimeBlock({
+        title: item.title,
+        startTime: range.startTime,
+        endTime: range.endTime,
+        category: item.category ?? "学习",
+        status: "pending",
+        points: item.points,
+        date: selectedDate,
+      });
+      setCalendarByDate((current) => ({
+        ...current,
+        [selectedDate]: [created, ...(current[selectedDate] ?? [])],
+      }));
+      setToast(`已为${selectedDateLabel}添加时间块，完成可得 ${item.points} 积分`);
+    } catch {
+      setToast("时间块创建失败");
+    }
+  };
+
+  const toggleCalendarComplete = async (itemId: string) => {
+    const source = (calendarByDate[selectedDate] ?? []).find((item) => item.id === itemId);
+    if (!source) {
+      return;
+    }
+
+    const nextStatus = source.status === "completed" ? "pending" : "completed";
+    const pointsDelta = nextStatus === "completed" ? source.points : -source.points;
 
     setCalendarByDate((current) => ({
       ...current,
-      [selectedDate]: (current[selectedDate] ?? []).map((item) => {
-        if (item.id !== itemId) {
-          return item;
-        }
-
-        const completed = !item.completed;
-        pointsDelta = completed ? item.points : -item.points;
-        return {
-          ...item,
-          completed,
-          status: completed ? "已完成" : deriveCalendarStatus({ ...item, completed: false }, selectedDate, todayKey, nowMinutes),
-        };
-      }),
+      [selectedDate]: (current[selectedDate] ?? []).map((item) => (item.id === itemId ? { ...item, status: nextStatus } : item)),
     }));
+    setScore((current) => current + pointsDelta);
 
-    if (pointsDelta !== 0) {
-      setScore((current) => current + pointsDelta);
+    try {
+      await updateTimeBlockStatus(itemId, nextStatus);
       setToast(pointsDelta > 0 ? `完成时间块，积分 +${pointsDelta}！` : `取消完成，积分 ${pointsDelta}。`);
+    } catch {
+      setCalendarByDate((current) => ({
+        ...current,
+        [selectedDate]: (current[selectedDate] ?? []).map((item) => (item.id === itemId ? source : item)),
+      }));
+      setScore((current) => current - pointsDelta);
+      setToast("时间块状态同步失败");
+    }
+  };
+
+  const deleteCalendarItem = async (itemId: string) => {
+    const source = (calendarByDate[selectedDate] ?? []).find((item) => item.id === itemId);
+    if (!source) {
+      return;
+    }
+
+    const scoreDelta = source.status === "completed" ? -source.points : 0;
+    setCalendarByDate((current) => ({
+      ...current,
+      [selectedDate]: (current[selectedDate] ?? []).filter((item) => item.id !== itemId),
+    }));
+    if (scoreDelta !== 0) {
+      setScore((current) => current + scoreDelta);
+    }
+
+    try {
+      await deleteTimeBlock(itemId);
+      setToast(`已删除时间块：${source.title}`);
+    } catch {
+      setCalendarByDate((current) => ({
+        ...current,
+        [selectedDate]: [source, ...(current[selectedDate] ?? [])],
+      }));
+      if (scoreDelta !== 0) {
+        setScore((current) => current - scoreDelta);
+      }
+      setToast("删除时间块失败");
     }
   };
 
@@ -396,65 +540,90 @@ export default function Home() {
   };
 
   const addJournalEntry = async (entry: JournalEntry) => {
-    setJournalEntries((current) => [entry, ...current]);
-    setToast("日志已发表，AI 正在分析");
+    try {
+      const created = await insertReflection({ content: entry.text, emoji: entry.mood, date: selectedDate });
+      const optimisticEntry: JournalEntry = {
+        id: created.id,
+        date: created.date,
+        mood: created.emoji,
+        text: created.content,
+        advice: "AI 参谋思考中...",
+        pending: true,
+      };
 
-    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      setJournalEntries((current) => [optimisticEntry, ...current]);
+      setToast("日志已发表，AI 正在分析");
 
-    const advice = aiAdviceSamples[Math.floor(Math.random() * aiAdviceSamples.length)];
-    setJournalEntries((current) =>
-      current.map((item) =>
-        item.id === entry.id ? { ...item, advice, pending: false } : item,
-      ),
-    );
-    setToast("AI 建议已生成");
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+
+      const advice = aiAdviceSamples[Math.floor(Math.random() * aiAdviceSamples.length)];
+      await updateReflectionResponse(created.id, advice);
+      setJournalEntries((current) =>
+        current.map((item) => (item.id === created.id ? { ...item, advice, pending: false } : item)),
+      );
+      setToast("AI 建议已生成");
+    } catch {
+      setToast("反思日志保存失败");
+    }
   };
+
+  const deleteJournalEntry = async (entryId: string) => {
+    const source = journalEntries.find((item) => item.id === entryId);
+    if (!source) {
+      return;
+    }
+
+    setJournalEntries((current) => current.filter((item) => item.id !== entryId));
+    try {
+      await deleteReflection(entryId);
+      setToast("反思日志已删除");
+    } catch {
+      setJournalEntries((current) => [source, ...current]);
+      setToast("删除反思日志失败");
+    }
+  };
+
+  if (initializing) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f7f9f9] text-slate-600">
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+          <LoaderCircle size={20} className="animate-spin text-teal-600" />
+          <span className="text-sm font-medium">正在从 Supabase 同步你的计划...</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f7f9f9] text-slate-900 lg:flex">
       <Sidebar activeTab={activeTab} onTabChange={setActiveTab} score={score} />
       <main className="min-w-0 flex-1 px-5 py-8 sm:px-8 lg:px-12 lg:py-10">
         <div className="mx-auto max-w-6xl space-y-6">
-          <DateSwitcher
-            selectedDate={selectedDate}
-            todayDate={todayKey}
-            tomorrowDate={tomorrowKey}
-            label="日期切换"
-            onChange={setSelectedDate}
-          />
+          <div className="flex items-center gap-3">
+            <div className="flex-1">
+              <DateSwitcher selectedDate={selectedDate} todayDate={todayKey} tomorrowDate={tomorrowKey} label="日期切换" onChange={handleDateChange} />
+            </div>
+            <div className={`flex items-center gap-2 rounded-full bg-white px-3 py-2 text-xs text-slate-500 shadow-sm transition-opacity ${dateLoading ? "opacity-100" : "opacity-0"}`}>
+              <LoaderCircle size={14} className="animate-spin text-teal-600" />
+              正在切换日期
+            </div>
+          </div>
 
-          {activeTab === "dashboard" ? (
-            <DashboardView score={score} goals={goals} journalEntries={journalEntries} />
-          ) : null}
-          {activeTab === "goals" ? (
-            <GoalsView
-              goals={goals}
-              selectedDateLabel={selectedDateLabel}
-              onAddGoalItem={addGoalItem}
-              onToggleItem={toggleGoalItem}
-            />
-          ) : null}
-          {activeTab === "calendar" ? (
-            <CalendarView
-              items={calendarItems}
-              onAddItem={addCalendarItem}
-              onToggleComplete={toggleCalendarComplete}
-              scheduledHours={scheduledHours}
-              selectedDateLabel={selectedDateLabel}
-            />
-          ) : null}
-          {activeTab === "rewards" ? (
-            <RewardsView
-              rewards={rewards}
-              score={score}
-              onBuyReward={buyReward}
-              onAddReward={addRewardItem}
-              onDeleteReward={deleteRewardItem}
-            />
-          ) : null}
-          {activeTab === "journaling" ? (
-            <JournalingView entries={journalEntries} onAddEntry={addJournalEntry} />
-          ) : null}
+          <div className={`relative transition duration-200 ${dateLoading ? "opacity-70" : "opacity-100"}`}>
+            {activeTab === "dashboard" ? <DashboardView score={score} goals={goals} journalEntries={journalEntries} /> : null}
+            {activeTab === "goals" ? (
+              <GoalsView goals={goals} selectedDateLabel={selectedDateLabel} onAddGoalItem={addGoalItem} onToggleItem={toggleGoalItem} onDeleteItem={deleteGoalItem} />
+            ) : null}
+            {activeTab === "calendar" ? (
+              <CalendarView items={calendarItems} onAddItem={addCalendarItem} onToggleComplete={toggleCalendarComplete} onDeleteItem={deleteCalendarItem} scheduledHours={scheduledHours} selectedDateLabel={selectedDateLabel} />
+            ) : null}
+            {activeTab === "rewards" ? (
+              <RewardsView rewards={rewards} score={score} onBuyReward={buyReward} onAddReward={addRewardItem} onDeleteReward={deleteRewardItem} />
+            ) : null}
+            {activeTab === "journaling" ? <JournalingView entries={journalEntries} onAddEntry={addJournalEntry} onDeleteEntry={deleteJournalEntry} /> : null}
+
+            {dateLoading ? <div className="pointer-events-none absolute inset-0 rounded-3xl bg-white/30 backdrop-blur-[1px]" /> : null}
+          </div>
         </div>
       </main>
 

@@ -98,7 +98,9 @@ export function DashboardView({ score, goals, journalEntries }: DashboardViewPro
                 <span className="text-lg">{item.mood}</span>
               </div>
               <p className="mt-3 text-sm leading-6 text-slate-700">{item.text}</p>
-              <span className="mt-4 inline-block rounded-full bg-white px-2.5 py-1 text-[11px] text-slate-500">AI 建议已保存</span>
+              <span className="mt-4 inline-block rounded-full bg-white px-2.5 py-1 text-[11px] text-slate-500">
+                {item.pending ? "AI 建议生成中" : "AI 建议已保存"}
+              </span>
             </article>
           ))}
         </div>

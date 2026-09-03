@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Clock3, MoreHorizontal, Play, Plus, X } from "lucide-react";
+import { AlertTriangle, Check, Clock3, Play, Plus, X } from "lucide-react";
 import { useState } from "react";
 import type { CalendarItem } from "./types";
 
@@ -8,6 +8,7 @@ type CalendarViewProps = {
   selectedDateLabel: string;
   onAddItem: (item: Omit<CalendarItem, "id" | "status" | "date" | "completed">) => void;
   onToggleComplete: (itemId: string) => void;
+  onDeleteItem: (itemId: string) => void;
 };
 
 const categories = ["学习", "工作", "生活", "运动"];
@@ -25,6 +26,7 @@ export function CalendarView({
   selectedDateLabel,
   onAddItem,
   onToggleComplete,
+  onDeleteItem,
 }: CalendarViewProps) {
   const [open, setOpen] = useState(false);
   const [time, setTime] = useState("");
@@ -41,7 +43,6 @@ export function CalendarView({
     onAddItem({
       time: time.replace(/\s*/g, "").replace("-", " - "),
       title: title.trim(),
-      detail: `${category} · 刚刚创建的时间块`,
       color: colorMap[category] ?? "teal",
       category,
       points: nextPoints,
@@ -108,15 +109,13 @@ export function CalendarView({
                     </div>
                     <button
                       type="button"
-                      title="标记完成"
-                      onClick={() => onToggleComplete(item.id)}
+                      title="删除时间块"
+                      onClick={() => onDeleteItem(item.id)}
                       className={`rounded-lg p-2 transition ${
-                        isDone
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "text-slate-400 hover:bg-white hover:text-slate-700"
+                        "text-slate-400 hover:bg-white hover:text-rose-500"
                       }`}
                     >
-                      <MoreHorizontal size={18} />
+                      <X size={18} />
                     </button>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-medium">

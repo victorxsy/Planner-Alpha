@@ -5,13 +5,8 @@ export type GoalGroupId = "short-term" | "temporary" | "long-term";
 export type GoalItem = {
   id: string;
   title: string;
-  detail: string;
   checked: boolean;
   points: number;
-  progress?: number;
-  tone?: string;
-  carriedOver?: boolean;
-  sourceDate?: string;
 };
 
 export type GoalGroup = {
@@ -27,7 +22,6 @@ export type CalendarItem = {
   id: string;
   time: string;
   title: string;
-  detail: string;
   status: CalendarStatus;
   color: "green" | "teal" | "slate";
   category?: string;

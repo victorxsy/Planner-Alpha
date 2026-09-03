@@ -1,15 +1,16 @@
-import { Bot, Check, LoaderCircle, Send, Sparkles } from "lucide-react";
+import { Bot, Check, LoaderCircle, Send, Sparkles, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { JournalEntry } from "./types";
 
 type JournalingViewProps = {
   entries: JournalEntry[];
   onAddEntry: (entry: JournalEntry) => Promise<void> | void;
+  onDeleteEntry: (entryId: string) => Promise<void> | void;
 };
 
 const moods = ["😄", "🙂", "🌤️", "😮‍💨", "😔"];
 
-export function JournalingView({ entries, onAddEntry }: JournalingViewProps) {
+export function JournalingView({ entries, onAddEntry, onDeleteEntry }: JournalingViewProps) {
   const [text, setText] = useState("");
   const [mood, setMood] = useState("🙂");
   const [submitting, setSubmitting] = useState(false);
@@ -120,6 +121,9 @@ export function JournalingView({ entries, onAddEntry }: JournalingViewProps) {
                   {entry.pending ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />}
                   {entry.pending ? "AI 参谋思考中..." : "已保存"}
                 </span>
+                <button type="button" onClick={() => onDeleteEntry(entry.id)} className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-rose-500" title="删除反思">
+                  <Trash2 size={14} />
+                </button>
               </div>
               <p className="mt-4 text-sm leading-7 text-slate-700">{entry.text}</p>
               <div className="mt-4 flex gap-2 border-t border-slate-100 pt-4 text-sm leading-6 text-slate-500">
