@@ -98,14 +98,14 @@ export function CalendarView({
                 <div className="w-24 shrink-0 pt-1 text-xs font-medium text-slate-400 sm:w-28">{item.time}</div>
                 <div className="min-w-0 flex-1 border-l border-slate-200 pl-4">
                   <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="font-medium text-slate-800">{item.title}</h2>
-                        <span className="rounded-full bg-white px-2 py-0.5 text-[11px] text-slate-500">
-                          +{item.points} XP
-                        </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="font-medium text-slate-900">{item.title}</p>
+                        {item.category ? (
+                          <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] text-slate-400">{item.category}</span>
+                        ) : null}
                       </div>
-                      <p className="mt-1 text-xs leading-5 text-slate-400">{item.detail}</p>
+                      <p className="mt-1 text-sm text-slate-500">{item.points} XP</p>
                     </div>
                     <button
                       type="button"

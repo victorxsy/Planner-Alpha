@@ -75,7 +75,7 @@ export function DashboardView({ score, goals, journalEntries }: DashboardViewPro
                   <Gift size={15} className="text-amber-500" />
                   {goal.title}
                 </div>
-                <span className="text-xs text-slate-400">{goal.detail}</span>
+                <span className="text-xs text-slate-400">{goal.points} XP</span>
               </div>
             ))}
           </div>

@@ -18,11 +18,10 @@ import {
   fetchReflections,
   fetchTasksByDate,
   fetchTimeBlocksByDate,
-  insertReflection,
+  insertReflectionWithResponse,
   insertTask,
   insertTimeBlock,
   updateProfilePoints,
-  updateReflectionResponse,
   updateTaskStatus,
   updateTimeBlockStatus,
   type ReflectionRecord,
@@ -46,12 +45,6 @@ const initialRewards: RewardItem[] = [
   { id: "r1", name: "看一部电影", points: 500 },
   { id: "r2", name: "买一杯喜欢的咖啡", points: 200 },
   { id: "r3", name: "晚上提前休息 30 分钟", points: 150 },
-];
-
-const aiAdviceSamples = [
-  "你已经把感受说得很清楚了。下一步不要追求做很多，只选一个 20 分钟内能完成的小动作，把情绪转成推进感。",
-  "这条记录说明你对自己的节奏有感知。明天先守住上午最重要的一段专注，再把杂事集中到一个时间块处理。",
-  "你现在最需要的不是更满的计划，而是更稳的节奏。把最重要的任务提前，并给自己留出恢复空间。",
 ];
 
 function formatDateKey(date: Date) {
@@ -160,7 +153,7 @@ function buildJournalEntries(records: ReflectionRecord[]): JournalEntry[] {
     date: item.date,
     mood: item.emoji,
     text: item.content,
-    advice: item.aiResponse || "AI 参谋思考中...",
+    advice: item.aiResponse || "AI 参谋深度思考中...",
     pending: !item.aiResponse,
   }));
 }
@@ -540,30 +533,58 @@ export default function Home() {
   };
 
   const addJournalEntry = async (entry: JournalEntry) => {
+    const optimisticId = `pending-${Date.now()}`;
+    const optimisticEntry: JournalEntry = {
+      id: optimisticId,
+      date: selectedDate,
+      mood: entry.mood,
+      text: entry.text,
+      advice: "AI 参谋深度思考中...",
+      pending: true,
+    };
+
+    setJournalEntries((current) => [optimisticEntry, ...current]);
+    setToast("日志已发表，AI 参谋正在深度思考");
+
     try {
-      const created = await insertReflection({ content: entry.text, emoji: entry.mood, date: selectedDate });
-      const optimisticEntry: JournalEntry = {
-        id: created.id,
-        date: created.date,
-        mood: created.emoji,
-        text: created.content,
-        advice: "AI 参谋思考中...",
-        pending: true,
-      };
+      const response = await fetch("/api/reflect", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ content: entry.text, emoji: entry.mood }),
+      });
 
-      setJournalEntries((current) => [optimisticEntry, ...current]);
-      setToast("日志已发表，AI 正在分析");
+      const payload = (await response.json()) as { ai_response?: string; error?: string };
+      if (!response.ok || !payload.ai_response) {
+        throw new Error(payload.error || "Failed to generate AI reflection");
+      }
 
-      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      const created = await insertReflectionWithResponse({
+        content: entry.text,
+        emoji: entry.mood,
+        aiResponse: payload.ai_response,
+        date: selectedDate,
+      });
 
-      const advice = aiAdviceSamples[Math.floor(Math.random() * aiAdviceSamples.length)];
-      await updateReflectionResponse(created.id, advice);
       setJournalEntries((current) =>
-        current.map((item) => (item.id === created.id ? { ...item, advice, pending: false } : item)),
+        current.map((item) =>
+          item.id === optimisticId
+            ? {
+                id: created.id,
+                date: created.date,
+                mood: created.emoji,
+                text: created.content,
+                advice: created.aiResponse,
+                pending: false,
+              }
+            : item,
+        ),
       );
       setToast("AI 建议已生成");
     } catch {
-      setToast("反思日志保存失败");
+      setJournalEntries((current) => current.filter((item) => item.id !== optimisticId));
+      setToast("AI 反思生成失败，请稍后重试");
     }
   };
 

@@ -94,7 +94,7 @@ export async function fetchTimeBlocksByDate(date: string) {
   return (data ?? []).map((row) => ({ id: String(row.id), title: row.title, startTime: row.start_time, endTime: row.end_time, category: row.category, status: row.status === "completed" ? "completed" : "pending", points: row.points, date: row.date })) as TimeBlockRecord[];
 }
 
-export async function insertTimeBlock(input: Omit<TimeBlockRecord, "id" | "status">) {
+export async function insertTimeBlock(input: Omit<TimeBlockRecord, "id">) {
   const { data, error } = await supabase
     .from("time_blocks")
     .insert({ title: input.title, start_time: input.startTime, end_time: input.endTime, category: input.category, status: input.status, points: input.points, date: input.date })
@@ -123,6 +123,16 @@ export async function fetchReflections() {
 
 export async function insertReflection(input: Omit<ReflectionRecord, "id" | "aiResponse">) {
   const { data, error } = await supabase.from("reflections").insert({ content: input.content, emoji: input.emoji, ai_response: "", date: input.date }).select("*").single();
+  if (error) throw error;
+  return { id: String(data.id), content: data.content, emoji: data.emoji, aiResponse: data.ai_response ?? "", date: data.date } as ReflectionRecord;
+}
+
+export async function insertReflectionWithResponse(input: Omit<ReflectionRecord, "id">) {
+  const { data, error } = await supabase
+    .from("reflections")
+    .insert({ content: input.content, emoji: input.emoji, ai_response: input.aiResponse, date: input.date })
+    .select("*")
+    .single();
   if (error) throw error;
   return { id: String(data.id), content: data.content, emoji: data.emoji, aiResponse: data.ai_response ?? "", date: data.date } as ReflectionRecord;
 }

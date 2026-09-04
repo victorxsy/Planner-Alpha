@@ -34,7 +34,7 @@ export function JournalingView({ entries, onAddEntry, onDeleteEntry }: Journalin
       }).replace(" ", " · "),
       mood,
       text: trimmedText,
-      advice: "AI 参谋思考中...",
+      advice: "AI 参谋深度思考中...",
       pending: true,
     });
 
@@ -119,7 +119,7 @@ export function JournalingView({ entries, onAddEntry, onDeleteEntry }: Journalin
                 <span>{entry.date}</span>
                 <span className={`ml-auto flex items-center gap-1 ${entry.pending ? "text-amber-600" : "text-emerald-600"}`}>
                   {entry.pending ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />}
-                  {entry.pending ? "AI 参谋思考中..." : "已保存"}
+                  {entry.pending ? "AI 参谋深度思考中..." : "已保存"}
                 </span>
                 <button type="button" onClick={() => onDeleteEntry(entry.id)} className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-rose-500" title="删除反思">
                   <Trash2 size={14} />
