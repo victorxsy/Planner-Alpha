@@ -37,6 +37,18 @@ export type JournalEntry = {
   text: string;
   advice: string;
   pending?: boolean;
+  parentId?: string | null;
+  chatHistory?: JournalChatMessage[];
+  followUpDraft?: string;
+  weeklyReport?: boolean;
+};
+
+export type JournalChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAtLabel: string;
+  pending?: boolean;
 };
 
 export type RewardItem = {

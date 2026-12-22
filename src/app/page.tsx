@@ -15,9 +15,11 @@ import {
   deleteTask,
   deleteTimeBlock,
   fetchProfile,
+  fetchRecentReflections,
   fetchReflections,
   fetchTasksByDate,
   fetchTimeBlocksByDate,
+  insertFollowUpReflection,
   insertReflectionWithResponse,
   insertTask,
   insertTimeBlock,
@@ -64,7 +66,7 @@ function getDisplayLabel(dateKey: string, todayKey: string, tomorrowKey: string)
 }
 
 function parseRange(timeRange: string) {
-  const [start, end] = timeRange.split(" - ");
+    const [start, end] = timeRange.includes("-") ? timeRange.split("-") : timeRange.split(" - ");
   if (!start || !end) {
     return null;
   }
@@ -98,7 +100,7 @@ function deriveCalendarStatus(item: CalendarItem, selectedDate: string, todayKey
     return "未开始" as const;
   }
 
-  const range = parseRange(item.time);
+    const range = parseRange(item.time);
   if (!range) {
     return "未开始" as const;
   }
@@ -127,7 +129,7 @@ function buildCalendarItems(records: TimeBlockRecord[], selectedDate: string, to
   return records.map((item) => {
     const time = `${item.startTime} - ${item.endTime}`;
     const color = item.category === "工作" || item.category === "运动" ? "green" : item.category === "学习" ? "teal" : "slate";
-    const completed = item.status === "completed";
+    const completed = item.completed;
     const baseItem: CalendarItem = {
       id: item.id,
       time,
@@ -148,13 +150,56 @@ function buildCalendarItems(records: TimeBlockRecord[], selectedDate: string, to
 }
 
 function buildJournalEntries(records: ReflectionRecord[]): JournalEntry[] {
-  return records.map((item) => ({
+  const roots = new Map<string, ReflectionRecord>();
+  const followUpsByRoot = new Map<string, ReflectionRecord[]>();
+
+  records.forEach((item) => {
+    const rootId = item.parentId ?? item.id;
+    if (item.parentId) {
+      followUpsByRoot.set(rootId, [...(followUpsByRoot.get(rootId) ?? []), item]);
+    } else {
+      roots.set(rootId, item);
+    }
+  });
+
+  return Array.from(roots.values()).map((item) => {
+    const rootId = item.id;
+    const followUps = followUpsByRoot.get(rootId) ?? [];
+    // The query returns the newest follow-up first, including the full conversation.
+    const latest = followUps[0] ?? item;
+    const latestConversation = latest.chatHistory;
+    return {
     id: item.id,
     date: item.date,
     mood: item.emoji,
     text: item.content,
-    advice: item.aiResponse || "AI 参谋深度思考中...",
-    pending: !item.aiResponse,
+    advice: latest.aiResponse || "AI 参谋深度思考中...",
+    pending: !latest.aiResponse,
+    parentId: item.parentId ?? null,
+    weeklyReport: item.reflectionType === "weekly",
+    chatHistory:
+      latestConversation.length > 0
+        ? latestConversation.map((chat) => ({
+            id: chat.id,
+            role: chat.role,
+            content: chat.content,
+            createdAtLabel: chat.createdAt,
+          }))
+        : [
+            { id: `${item.id}-user`, role: "user", content: item.content, createdAtLabel: item.createdAt },
+            { id: `${item.id}-assistant`, role: "assistant", content: item.aiResponse || "AI 参谋深度思考中...", createdAtLabel: item.createdAt, pending: !item.aiResponse },
+          ],
+  };
+  });
+}
+
+function toHistoryPayload(records: ReflectionRecord[]) {
+  return records.map((item) => ({
+    date: item.date,
+    emoji: item.emoji,
+    content: item.content,
+    aiResponse: item.aiResponse,
+    reflectionType: item.reflectionType,
   }));
 }
 
@@ -184,6 +229,7 @@ export default function Home() {
   const [initializing, setInitializing] = useState(true);
   const [dateLoading, setDateLoading] = useState(false);
   const [loadedDates, setLoadedDates] = useState<Record<string, boolean>>({});
+  const [recentReflections, setRecentReflections] = useState<ReflectionRecord[]>([]);
   const toastTimer = useRef<number | null>(null);
   const skipScoreSyncRef = useRef(true);
 
@@ -200,11 +246,12 @@ export default function Home() {
 
     async function bootstrap() {
       try {
-        const [profile, tasks, timeBlocks, reflections] = await Promise.all([
+        const [profile, tasks, timeBlocks, reflections, recent] = await Promise.all([
           fetchProfile(),
           fetchTasksByDate(todayKey),
           fetchTimeBlocksByDate(todayKey),
           fetchReflections(),
+          fetchRecentReflections(7),
         ]);
 
         if (cancelled) {
@@ -216,6 +263,7 @@ export default function Home() {
         setGoalsByDate({ [todayKey]: buildGoalGroups(tasks) });
         setCalendarByDate({ [todayKey]: timeBlocks });
         setJournalEntries(buildJournalEntries(reflections));
+        setRecentReflections(recent);
         setLoadedDates({ [todayKey]: true });
       } catch {
         if (!cancelled) {
@@ -302,7 +350,7 @@ export default function Home() {
       return;
     }
 
-    void updateProfilePoints(profileId, score).catch(() => {
+    void updateProfilePoints(score).catch(() => {
       setToast("积分同步失败，稍后会再次以当前状态为准");
     });
   }, [profileId, score]);
@@ -329,7 +377,7 @@ export default function Home() {
 
   const addGoalItem = async (groupId: string, item: { title: string; detail?: string; points: number }) => {
     try {
-      const created = await insertTask({ groupId, title: item.title, points: item.points, date: selectedDate });
+      const created = await insertTask({ groupId, title: item.title, points: item.points, date: selectedDate, checked: false });
       setGoalsByDate((current) => {
         const currentGroups = current[selectedDate] ?? buildGoalGroups([]);
         return {
@@ -417,7 +465,7 @@ export default function Home() {
     }
   };
 
-  const addCalendarItem = async (item: Omit<CalendarItem, "id" | "status" | "date" | "completed">) => {
+    const addCalendarItem = async (item: Omit<CalendarItem, "id" | "status" | "date" | "completed">) => {
     const range = splitTimeRange(item.time);
     if (!range) {
       setToast("请输入正确的时间段，例如 10:00-11:30");
@@ -430,7 +478,7 @@ export default function Home() {
         startTime: range.startTime,
         endTime: range.endTime,
         category: item.category ?? "学习",
-        status: "pending",
+        completed: false,
         points: item.points,
         date: selectedDate,
       });
@@ -450,17 +498,18 @@ export default function Home() {
       return;
     }
 
-    const nextStatus = source.status === "completed" ? "pending" : "completed";
-    const pointsDelta = nextStatus === "completed" ? source.points : -source.points;
+    const completed = !source.completed;
+    const nextStatus = completed ? "completed" : "pending";
+    const pointsDelta = completed ? source.points : -source.points;
 
     setCalendarByDate((current) => ({
       ...current,
-      [selectedDate]: (current[selectedDate] ?? []).map((item) => (item.id === itemId ? { ...item, status: nextStatus } : item)),
+      [selectedDate]: (current[selectedDate] ?? []).map((item) => (item.id === itemId ? { ...item, completed, status: nextStatus } : item)),
     }));
     setScore((current) => current + pointsDelta);
 
     try {
-      await updateTimeBlockStatus(itemId, nextStatus);
+      await updateTimeBlockStatus(itemId, completed);
       setToast(pointsDelta > 0 ? `完成时间块，积分 +${pointsDelta}！` : `取消完成，积分 ${pointsDelta}。`);
     } catch {
       setCalendarByDate((current) => ({
@@ -478,7 +527,7 @@ export default function Home() {
       return;
     }
 
-    const scoreDelta = source.status === "completed" ? -source.points : 0;
+    const scoreDelta = source.completed ? -source.points : 0;
     setCalendarByDate((current) => ({
       ...current,
       [selectedDate]: (current[selectedDate] ?? []).filter((item) => item.id !== itemId),
@@ -534,6 +583,7 @@ export default function Home() {
 
   const addJournalEntry = async (entry: JournalEntry) => {
     const optimisticId = `pending-${Date.now()}`;
+    const optimisticChatCreatedAt = new Date().toISOString();
     const optimisticEntry: JournalEntry = {
       id: optimisticId,
       date: selectedDate,
@@ -541,18 +591,42 @@ export default function Home() {
       text: entry.text,
       advice: "AI 参谋深度思考中...",
       pending: true,
+      chatHistory: [
+        { id: `${optimisticId}-user`, role: "user", content: entry.text, createdAtLabel: optimisticChatCreatedAt },
+        { id: `${optimisticId}-assistant`, role: "assistant", content: "AI 参谋深度思考中...", createdAtLabel: optimisticChatCreatedAt, pending: true },
+      ],
     };
 
     setJournalEntries((current) => [optimisticEntry, ...current]);
     setToast("日志已发表，AI 参谋正在深度思考");
 
     try {
+      const selectedTasks = (goalsByDate[selectedDate] ?? []).flatMap((group) =>
+        group.items.map((item) => ({ title: item.title, checked: item.checked, points: item.points, group: group.title })),
+      );
+      const selectedTimeBlocks = (calendarByDate[selectedDate] ?? []).map((item) => ({
+        title: item.title,
+        completed: item.completed,
+        category: item.category,
+        points: item.points,
+        status: item.status,
+      }));
+
       const response = await fetch("/api/reflect", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ content: entry.text, emoji: entry.mood }),
+        body: JSON.stringify({
+          content: entry.text,
+          emoji: entry.mood,
+          history: toHistoryPayload(recentReflections),
+          conversation: [],
+          plannerContext: {
+            tasks: selectedTasks,
+            timeBlocks: selectedTimeBlocks,
+          },
+        }),
       });
 
       const payload = (await response.json()) as { ai_response?: string; error?: string };
@@ -560,11 +634,19 @@ export default function Home() {
         throw new Error(payload.error || "Failed to generate AI reflection");
       }
 
+      const createdAt = new Date().toISOString();
+      const chatHistory = [
+        { id: `${optimisticId}-user`, role: "user" as const, content: entry.text, createdAt: createdAt },
+        { id: `${optimisticId}-assistant`, role: "assistant" as const, content: payload.ai_response, createdAt: createdAt },
+      ];
+
       const created = await insertReflectionWithResponse({
         content: entry.text,
         emoji: entry.mood,
         aiResponse: payload.ai_response,
         date: selectedDate,
+        reflectionType: "daily",
+        chatHistory,
       });
 
       setJournalEntries((current) =>
@@ -577,10 +659,19 @@ export default function Home() {
                 text: created.content,
                 advice: created.aiResponse,
                 pending: false,
+                parentId: created.parentId ?? null,
+                weeklyReport: created.reflectionType === "weekly",
+                chatHistory: created.chatHistory.map((chat) => ({
+                  id: chat.id,
+                  role: chat.role,
+                  content: chat.content,
+                  createdAtLabel: chat.createdAt,
+                })),
               }
             : item,
         ),
       );
+      setRecentReflections((current) => [created, ...current].slice(0, 7));
       setToast("AI 建议已生成");
     } catch {
       setJournalEntries((current) => current.filter((item) => item.id !== optimisticId));
@@ -601,6 +692,210 @@ export default function Home() {
     } catch {
       setJournalEntries((current) => [source, ...current]);
       setToast("删除反思日志失败");
+    }
+  };
+
+  const addJournalFollowUp = async (entryId: string, userQuestion: string) => {
+    const source = journalEntries.find((item) => item.id === entryId);
+    if (!source || !userQuestion.trim()) {
+      return;
+    }
+
+    const stamp = new Date().toISOString();
+    const pendingUserId = `${entryId}-followup-user-${Date.now()}`;
+    const pendingAssistantId = `${entryId}-followup-assistant-${Date.now()}`;
+
+    setJournalEntries((current) =>
+      current.map((item) =>
+        item.id === entryId
+          ? {
+              ...item,
+              pending: true,
+              chatHistory: [
+                ...(item.chatHistory ?? []),
+                { id: pendingUserId, role: "user", content: userQuestion, createdAtLabel: stamp },
+                { id: pendingAssistantId, role: "assistant", content: "AI 参谋深度思考中...", createdAtLabel: stamp, pending: true },
+              ],
+            }
+          : item,
+      ),
+    );
+    setToast("你的追问已发送给 AI 参谋");
+
+    try {
+      const selectedTasks = (goalsByDate[source.date] ?? []).flatMap((group) =>
+        group.items.map((item) => ({ title: item.title, checked: item.checked, points: item.points, group: group.title })),
+      );
+      const selectedTimeBlocks = (calendarByDate[source.date] ?? []).map((item) => ({
+        title: item.title,
+        completed: item.completed,
+        category: item.category,
+        points: item.points,
+        status: item.status,
+      }));
+
+      const response = await fetch("/api/reflect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: source.text,
+          emoji: source.mood,
+          history: toHistoryPayload(recentReflections),
+          conversation: (source.chatHistory ?? []).map((chat) => ({ role: chat.role, content: chat.content })),
+          isFollowUp: true,
+          userQuestion,
+          plannerContext: { tasks: selectedTasks, timeBlocks: selectedTimeBlocks },
+        }),
+      });
+
+      const payload = (await response.json()) as { ai_response?: string; error?: string };
+      if (!response.ok || !payload.ai_response) {
+        throw new Error(payload.error || "Failed to generate AI follow-up");
+      }
+
+      const chatHistory = [
+        ...((source.chatHistory ?? []).map((chat) => ({
+          id: chat.id,
+          role: chat.role,
+          content: chat.content,
+          createdAt: chat.createdAtLabel,
+        })) ?? []),
+        { id: pendingUserId, role: "user" as const, content: userQuestion, createdAt: stamp },
+        { id: pendingAssistantId, role: "assistant" as const, content: payload.ai_response, createdAt: stamp },
+      ];
+
+      const created = await insertFollowUpReflection({
+        parentId: source.parentId ?? source.id,
+        content: source.text,
+        emoji: source.mood,
+        aiResponse: payload.ai_response,
+        date: source.date,
+        chatHistory,
+      });
+
+      setJournalEntries((current) =>
+        current.map((item) =>
+          item.id === entryId
+            ? {
+                ...item,
+                  advice: payload.ai_response ?? "AI 参谋已给出建议",
+                pending: false,
+                parentId: created.parentId ?? source.id,
+                chatHistory: chatHistory.map((chat) => ({
+                  id: chat.id,
+                  role: chat.role,
+                  content: chat.content,
+                  createdAtLabel: chat.createdAt,
+                })),
+              }
+            : item,
+        ),
+      );
+      setRecentReflections((current) => [created, ...current].slice(0, 7));
+      setToast("AI 参谋已回复你的追问");
+    } catch {
+      setJournalEntries((current) =>
+        current.map((item) =>
+          item.id === entryId
+            ? {
+                ...item,
+                pending: false,
+                chatHistory: (item.chatHistory ?? []).filter((chat) => chat.id !== pendingUserId && chat.id !== pendingAssistantId),
+              }
+            : item,
+        ),
+      );
+      setToast("追问失败，请稍后再试");
+    }
+  };
+
+  const generateWeeklyReview = async () => {
+    const optimisticId = `weekly-${Date.now()}`;
+    const todayStamp = new Date().toISOString();
+    const optimisticEntry: JournalEntry = {
+      id: optimisticId,
+      date: selectedDate,
+      mood: "🧭",
+      text: "请基于本周所有任务、时间安排与反思记录，为我生成一份综合复盘。",
+      advice: "AI 参谋正在整合你本周的行动轨迹与状态变化...",
+      pending: true,
+      weeklyReport: true,
+      chatHistory: [
+        { id: `${optimisticId}-user`, role: "user", content: "请基于本周所有任务、时间安排与反思记录，为我生成一份综合复盘。", createdAtLabel: todayStamp },
+        { id: `${optimisticId}-assistant`, role: "assistant", content: "AI 参谋正在整合你本周的行动轨迹与状态变化...", createdAtLabel: todayStamp, pending: true },
+      ],
+    };
+
+    setJournalEntries((current) => [optimisticEntry, ...current]);
+    setToast("AI 正在生成本周综合复盘");
+
+    try {
+      const allTasks = Object.values(goalsByDate).flatMap((groups) =>
+        groups.flatMap((group) => group.items.map((item) => ({ title: item.title, checked: item.checked, points: item.points, group: group.title }))),
+      );
+      const allTimeBlocks = Object.values(calendarByDate).flatMap((items) =>
+        items.map((item) => ({ title: item.title, completed: item.completed, category: item.category, points: item.points, status: item.status })),
+      );
+
+      const response = await fetch("/api/reflect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: "请综合本周的反思与执行数据，生成一份导师级周报。",
+          emoji: "🧭",
+          history: toHistoryPayload(recentReflections),
+          weeklyReview: true,
+          plannerContext: { tasks: allTasks, timeBlocks: allTimeBlocks },
+        }),
+      });
+
+      const payload = (await response.json()) as { ai_response?: string; error?: string };
+      if (!response.ok || !payload.ai_response) {
+        throw new Error(payload.error || "Failed to generate weekly review");
+      }
+
+      const createdAt = new Date().toISOString();
+      const chatHistory = [
+        { id: `${optimisticId}-user`, role: "user" as const, content: "请基于本周所有任务、时间安排与反思记录，为我生成一份综合复盘。", createdAt },
+        { id: `${optimisticId}-assistant`, role: "assistant" as const, content: payload.ai_response, createdAt },
+      ];
+
+      const created = await insertReflectionWithResponse({
+        content: "请基于本周所有任务、时间安排与反思记录，为我生成一份综合复盘。",
+        emoji: "🧭",
+        aiResponse: payload.ai_response,
+        date: selectedDate,
+        reflectionType: "weekly",
+        chatHistory,
+      });
+
+      setJournalEntries((current) =>
+        current.map((item) =>
+          item.id === optimisticId
+            ? {
+                id: created.id,
+                date: created.date,
+                mood: created.emoji,
+                text: created.content,
+                advice: created.aiResponse,
+                pending: false,
+                weeklyReport: true,
+                parentId: created.parentId ?? null,
+                chatHistory: created.chatHistory.map((chat) => ({
+                  id: chat.id,
+                  role: chat.role,
+                  content: chat.content,
+                  createdAtLabel: chat.createdAt,
+                })),
+              }
+            : item,
+        ),
+      );
+      setRecentReflections((current) => [created, ...current].slice(0, 7));
+      setToast("本周 AI 深度复盘已生成");
+    } catch {
+      setJournalEntries((current) => current.filter((item) => item.id !== optimisticId));
+      setToast("生成周报失败，请稍后再试");
     }
   };
 
@@ -641,7 +936,15 @@ export default function Home() {
             {activeTab === "rewards" ? (
               <RewardsView rewards={rewards} score={score} onBuyReward={buyReward} onAddReward={addRewardItem} onDeleteReward={deleteRewardItem} />
             ) : null}
-            {activeTab === "journaling" ? <JournalingView entries={journalEntries} onAddEntry={addJournalEntry} onDeleteEntry={deleteJournalEntry} /> : null}
+            {activeTab === "journaling" ? (
+              <JournalingView
+                entries={journalEntries}
+                onAddEntry={addJournalEntry}
+                onDeleteEntry={deleteJournalEntry}
+                onAskFollowUp={addJournalFollowUp}
+                onGenerateWeeklyReview={generateWeeklyReview}
+              />
+            ) : null}
 
             {dateLoading ? <div className="pointer-events-none absolute inset-0 rounded-3xl bg-white/30 backdrop-blur-[1px]" /> : null}
           </div>
