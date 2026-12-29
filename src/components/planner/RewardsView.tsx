@@ -40,7 +40,7 @@ export function RewardsView({
         </div>
       ))}
       <p className="empty">
-        自定义奖励清单保存在此浏览器中。兑换前会再次确认。
+        演示奖励保存在本机，登录后使用独立云端清单。兑换前会再次确认。
       </p>
     </section>
   );

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
       locale: "zh-CN",
       timezoneId: "Asia/Shanghai",
     });
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(12000);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("request", (r) => {
@@ -40,8 +40,10 @@ import assert from "node:assert/strict";
       );
     };
     await page.goto(
-      "http://127.0.0.1:" + (process.env.PORT || 3000) + "/?demo=1",
-      { waitUntil: "networkidle" },
+      "http://127.0.0.1:" +
+        (process.env.PORT || 3000) +
+        (process.env.STATIC_DEMO ? "/Planner-Alpha/" : "/?demo=1"),
+      { waitUntil: "load", timeout: 30000 },
     );
 
     await btn("新建任务").waitFor();
@@ -74,14 +76,27 @@ import assert from "node:assert/strict";
     await page.reload();
     await click("目标清单");
     assert(await page.getByRole("checkbox", { name: "测试任务" }).isChecked());
-    await click("安排时间 测试任务");
+    await click("编辑 测试任务");
+    await page.getByLabel("名称").fill("修改后的任务");
+    await page.locator("[name=due]").fill("2026-09-03");
+    await click("保存");
+    await page.reload();
+    await click("目标清单");
+    assert(
+      await page.getByRole("checkbox", { name: "修改后的任务" }).isChecked(),
+    );
+    assert.equal(await page.getByText("已逾期 · 2026-09-03").count(), 0);
+    await page.getByRole("checkbox", { name: "修改后的任务" }).click();
+    await page.getByText("已逾期 · 2026-09-03").waitFor();
+    await page.getByRole("checkbox", { name: "修改后的任务" }).click();
+    await click("安排时间 修改后的任务");
     await click("保存");
     await page.getByText(/这段时间已有安排/).waitFor();
     await page.locator("[name=start]").fill("16:00");
     await page.locator("[name=end]").fill("17:00");
     await click("保存");
     await click("日程安排");
-    await page.getByRole("checkbox", { name: "测试任务" }).click();
+    await page.getByRole("checkbox", { name: "修改后的任务" }).click();
     await click("积分奖励");
     page.on("dialog", (d) => d.accept());
     await click("添加奖励");

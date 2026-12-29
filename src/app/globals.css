@@ -197,7 +197,7 @@ h2 button {
   width: 111px;
   font-size: 14px;
 }
-input[type="date"]::-webkit-calendar-picker-indicator {
+.datebar input[type="date"]::-webkit-calendar-picker-indicator {
   position: absolute;
   inset: 0;
   opacity: 0;
@@ -876,4 +876,15 @@ textarea {
   .check:after {
     inset: -4px;
   }
+}
+.auth input {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 10px;
+  font-size: 16px;
+}
+.late {
+  color: #a0352a;
 }

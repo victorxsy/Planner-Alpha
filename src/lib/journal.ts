@@ -44,7 +44,10 @@ export async function compose(
     } else {
       const response = await fetch("/api/reflect", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + (await api.token()),
+        },
         body: JSON.stringify({
           content: source?.content ?? text,
           emoji: mood,

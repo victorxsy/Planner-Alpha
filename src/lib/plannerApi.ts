@@ -20,6 +20,7 @@ function db() {
 }
 
 export type TaskRow = {
+  due_date?: string | null;
   id: string | number;
   title: string;
   type: string;
@@ -64,6 +65,7 @@ export type UserProfileRow = {
 };
 
 export type TaskRecord = {
+  dueDate?: string | null;
   id: string;
   title: string;
   groupId: string;
@@ -108,6 +110,7 @@ function mapTask(row: TaskRow): TaskRecord {
     id: String(row.id),
     title: row.title,
     groupId: row.type,
+    dueDate: row.due_date,
     checked: row.status === "completed",
     points: row.points,
     date: row.date,
@@ -202,29 +205,62 @@ function buildFallbackChatHistory(input: {
   ];
 }
 
-export async function fetchProfile() {
-  const { data, error } = await db()
-    .from("user_profile")
-    .select("*")
-    .limit(1)
-    .maybeSingle<UserProfileRow>();
-  if (error) throw error;
-  return { id: String(data?.id ?? "1"), totalPoints: data?.total_points ?? 0 };
+export function auth() {
+  return db().auth;
 }
-
-export async function updateProfilePoints(totalPoints: number, id: string) {
+export async function token() {
+  const { data } = await auth().getSession();
+  if (!data.session) throw new Error("请重新登录");
+  return data.session.access_token;
+}
+export async function fetchProfile() {
+  const init = await db().rpc("planner_init");
+  if (init.error) throw init.error;
   const { data, error } = await db()
-    .from("user_profile")
-    .upsert({ id, total_points: totalPoints })
+    .from("planner_profiles")
     .select("*")
     .single<UserProfileRow>();
   if (error) throw error;
   return { id: String(data.id), totalPoints: data.total_points };
 }
-
+export async function apply(
+  kind: "task" | "block" | "reward",
+  id: string,
+  action: "completed" | "pending" | "delete" | "redeem",
+  request = crypto.randomUUID(),
+) {
+  const args = { p_kind: kind, p_id: id, p_action: action, p_request: request };
+  const send = () => db().rpc("planner_apply", args);
+  let result = await send();
+  // Retry only ambiguous network failures, always with the original operation key.
+  if (result.status === 0) result = await send();
+  if (result.error) throw result.error;
+  return Number(result.data);
+}
+export async function rewards() {
+  const { data, error } = await db()
+    .from("planner_rewards")
+    .select("id,name,points")
+    .order("points");
+  if (error) throw error;
+  return data;
+}
+export async function addReward(name: string, points: number) {
+  const { data, error } = await db()
+    .from("planner_rewards")
+    .insert({ name, points })
+    .select("id,name,points")
+    .single();
+  if (error) throw error;
+  return data;
+}
+export async function removeReward(id: string) {
+  const { error } = await db().from("planner_rewards").delete().eq("id", id);
+  if (error) throw error;
+}
 export async function fetchTasksByDate(date: string, end = date) {
   const { data, error } = await db()
-    .from("tasks")
+    .from("planner_tasks")
     .select("*")
     .gte("date", date)
     .lte("date", end)
@@ -235,11 +271,11 @@ export async function fetchTasksByDate(date: string, end = date) {
 
 export async function insertTask(input: Omit<TaskRecord, "id">) {
   const { data, error } = await db()
-    .from("tasks")
+    .from("planner_tasks")
     .insert({
       title: input.title,
       type: input.groupId,
-      status: input.checked ? "completed" : "pending",
+      due_date: input.dueDate ?? null,
       points: input.points,
       date: input.date,
     })
@@ -249,25 +285,19 @@ export async function insertTask(input: Omit<TaskRecord, "id">) {
   return mapTask(data);
 }
 
-export async function updateTaskStatus(id: string, checked: boolean) {
+export async function editTask(item: TaskRecord) {
   const { data, error } = await db()
-    .from("tasks")
-    .update({ status: checked ? "completed" : "pending" })
-    .eq("id", id)
+    .from("planner_tasks")
+    .update({ title: item.title, type: item.groupId, due_date: item.dueDate })
+    .eq("id", item.id)
     .select("*")
     .single<TaskRow>();
   if (error) throw error;
   return mapTask(data);
 }
-
-export async function deleteTask(id: string) {
-  const { error } = await db().from("tasks").delete().eq("id", id);
-  if (error) throw error;
-}
-
 export async function fetchTimeBlocksByDate(date: string, end = date) {
   const { data, error } = await db()
-    .from("time_blocks")
+    .from("planner_blocks")
     .select("*")
     .gte("date", date)
     .lte("date", end)
@@ -280,12 +310,12 @@ export async function insertTimeBlock(
   input: Omit<TimeBlockRecord, "id" | "status">,
 ) {
   const { data, error } = await db()
-    .from("time_blocks")
+    .from("planner_blocks")
     .insert({
       start_time: input.startTime,
       end_time: input.endTime,
       title: input.title,
-      status: input.completed ? "completed" : "pending",
+
       category: input.category ?? null,
       points: input.points,
       date: input.date,
@@ -296,37 +326,14 @@ export async function insertTimeBlock(
   return mapTimeBlock(data);
 }
 
-export async function updateTimeBlockStatus(id: string, completed: boolean) {
-  const { data, error } = await db()
-    .from("time_blocks")
-    .update({ status: completed ? "completed" : "pending" })
-    .eq("id", id)
-    .select("*")
-    .single<TimeBlockRow>();
-  if (error) throw error;
-  return mapTimeBlock(data);
-}
-
-export async function deleteTimeBlock(id: string) {
-  const { error } = await db().from("time_blocks").delete().eq("id", id);
-  if (error) throw error;
-}
-
-let legacyReflections = false;
-
 export async function fetchReflections() {
   const { data, error } = await db()
-    .from("reflections")
+    .from("planner_notes")
     .select("*")
     .order("date", { ascending: false })
     .order("created_at", { ascending: false })
     .order("id", { ascending: false });
   if (error) throw error;
-  if (data?.length) {
-    legacyReflections = !["parent_id", "reflection_type", "chat_history"].every(
-      (key) => key in data[0],
-    );
-  }
   return (data ?? []).map((row) => {
     const mapped = mapReflection(row as ReflectionRow);
     return mapped.chatHistory.length > 0
@@ -371,42 +378,11 @@ export async function insertReflectionWithResponse(
       })) ?? null,
   };
 
-  const save = (row: Partial<ReflectionRow>) =>
-    db().from("reflections").insert(row).select("*").single<ReflectionRow>();
-
-  // An empty table provides no column names. Retry only on a missing-column error.
-  let result = legacyReflections ? null : await save(payload);
-  if (result?.error) {
-    const { code, message } = result.error;
-    if (
-      !["PGRST204", "42703"].includes(code) ||
-      !["parent_id", "chat_history", "reflection_type"].some((key) =>
-        message.includes(key),
-      )
-    ) {
-      throw result.error;
-    }
-    legacyReflections = true;
-  }
-  if (!result || result.error) {
-    const response =
-      payload.reflection_type === "daily"
-        ? input.aiResponse
-        : legacyPrefix +
-          JSON.stringify({
-            ai_response: payload.ai_response,
-            parent_id: payload.parent_id,
-            reflection_type: payload.reflection_type,
-            chat_history: payload.chat_history ?? [],
-          });
-    result = await save({
-      content: input.content,
-      emoji: input.emoji,
-      ai_response: response,
-      date: input.date,
-    });
-  }
-  const { data, error } = result;
+  const { data, error } = await db()
+    .from("planner_notes")
+    .insert(payload)
+    .select("*")
+    .single<ReflectionRow>();
   if (error) throw error;
   const mapped = mapReflection(data);
   return {
@@ -434,6 +410,6 @@ export async function insertFollowUpReflection(
 }
 
 export async function deleteReflection(ids: string[]) {
-  const { error } = await db().from("reflections").delete().in("id", ids);
+  const { error } = await db().from("planner_notes").delete().in("id", ids);
   if (error) throw error;
 }

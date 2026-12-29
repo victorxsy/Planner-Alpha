@@ -5,6 +5,7 @@ import * as api from "@/lib/plannerApi";
 import { localDay, week, rangeError, stats } from "@/lib/metrics.mjs";
 import { sample, demoKey, type Data } from "@/lib/demo";
 import { compose } from "@/lib/journal";
+import { Auth } from "@/components/planner/Auth";
 import { Sidebar, tabs } from "@/components/planner/Sidebar";
 import { DashboardView } from "@/components/planner/DashboardView";
 import { DateSwitcher } from "@/components/planner/DateSwitcher";
@@ -48,6 +49,25 @@ async function load(day: string, demo: boolean): Promise<Data> {
   };
 }
 export default function Home() {
+  const [mode, setMode] = useState<string>();
+  useEffect(() => {
+    if (
+      !api.configured ||
+      new URLSearchParams(location.search).get("demo") === "1"
+    ) {
+      Promise.resolve().then(() => setMode("demo"));
+      return;
+    }
+    const { data } = api
+      .auth()
+      .onAuthStateChange((_, session) => setMode(session?.user.id ?? "guest"));
+    return () => data.subscription.unsubscribe();
+  }, []);
+  if (!mode) return <div className="loading">正在确认登录状态…</div>;
+  if (mode === "guest") return <Auth />;
+  return <Workspace key={mode} demo={mode === "demo"} />;
+}
+function Workspace({ demo: local }: { demo: boolean }) {
   const [view, setView] = useState<{
     data: Data;
     day: string;
@@ -60,18 +80,22 @@ export default function Home() {
   const [message, notify] = useState("");
   const [failure, fail] = useState(false);
   const [now, tick] = useState(() => new Date());
-  const [modal, edit] = useState<{ kind: Kind; title: string }>();
+  const [modal, edit] = useState<{
+    kind: Kind;
+    title: string;
+    task?: api.TaskRecord;
+  }>();
   useEffect(() => {
     let ignore = false;
-    const demo =
-      !api.configured ||
-      new URLSearchParams(location.search).get("demo") === "1";
+    const demo = local;
     const day = localDay();
     load(day, demo)
-      .then((data) => {
-        const rewards =
-          JSON.parse(localStorage.getItem("alpha.rewards." + demo) ?? "null") ??
-          defaults;
+      .then(async (data) => {
+        const rewards = !demo
+          ? await api.rewards()
+          : (JSON.parse(
+              localStorage.getItem("alpha.rewards." + demo) ?? "null",
+            ) ?? defaults);
         if (!ignore) setView({ data, day, demo, rewards });
       })
       .catch(() => {
@@ -82,7 +106,7 @@ export default function Home() {
       ignore = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [local]);
   useEffect(() => {
     if (message) {
       const id = setTimeout(() => notify(""), 4500);
@@ -94,7 +118,10 @@ export default function Home() {
       <div className="loading">
         {failure ? (
           <>
-            <p>无法读取计划，请检查连接与浏览器存储。</p>
+            <p>无法读取计划，请检查连接与数据库迁移。</p>
+            {!local && (
+              <button onClick={() => api.auth().signOut()}>退出登录</button>
+            )}
             <button onClick={() => location.reload()}>重试</button>
             <form method="get">
               <input type="hidden" name="demo" value="1" />
@@ -143,21 +170,26 @@ export default function Home() {
       setBusy(false);
     }
   }
-  async function commit(changes: Partial<Data>, delta = 0) {
+  function commit(changes: Partial<Data>, delta = 0) {
     const next = { ...data, ...changes, score: data.score + delta };
     if (demo) localStorage.setItem(demoKey, JSON.stringify(next));
-    else if (delta) {
-      try {
-        await api.updateProfilePoints(next.score, data.profile);
-      } catch {
-        setView((v) => v && { ...v, data: { ...next, score: data.score } });
-        notify("积分未同步，请刷新检查余额");
-        return false;
-      }
-    }
     setView((v) => v && { ...v, data: next });
     if (delta) notify((delta > 0 ? "+" : "") + delta + " XP");
-    return true;
+  }
+  async function transact(
+    kind: "task" | "block" | "reward",
+    id: string,
+    action: Parameters<typeof api.apply>[2],
+  ) {
+    await api.apply(kind, id, action);
+    try {
+      const fresh = await load(day, false);
+      setView((v) => v && { ...v, data: fresh });
+      notify("云端已更新 · " + fresh.score + " XP");
+    } catch {
+      fail(true);
+      setView(undefined);
+    }
   }
   function select(date: string) {
     if (!date || date === day || date.length !== 10) return;
@@ -167,7 +199,7 @@ export default function Home() {
     });
   }
   function saveRewards(items: RewardItem[]) {
-    localStorage.setItem("alpha.rewards." + demo, JSON.stringify(items));
+    if (demo) localStorage.setItem("alpha.rewards.true", JSON.stringify(items));
     setView((v) => v && { ...v, rewards: items });
   }
   async function create(f: FormData) {
@@ -184,7 +216,18 @@ export default function Home() {
     const ok = await run(async () => {
       const id = crypto.randomUUID();
       if (modal?.kind === "task") {
+        const dueDate = String(f.get("due") || "") || null;
+        if (modal.task) {
+          const updated = { ...modal.task, title, groupId: group, dueDate };
+          const saved = demo ? updated : await api.editTask(updated);
+          commit({
+            tasks: data.tasks.map((t) => (t.id === saved.id ? saved : t)),
+          });
+          notify("任务已更新");
+          return;
+        }
         const input = {
+          dueDate,
           title,
           points,
           date: day,
@@ -192,7 +235,7 @@ export default function Home() {
           checked: false,
         };
         const item = demo ? { id, ...input } : await api.insertTask(input);
-        await commit({ tasks: [item, ...data.tasks] });
+        commit({ tasks: [item, ...data.tasks] });
       } else if (modal?.kind === "block") {
         const input = {
           title,
@@ -206,8 +249,14 @@ export default function Home() {
         const item = demo
           ? { id, ...input, status: "pending" }
           : await api.insertTimeBlock(input);
-        await commit({ blocks: [...data.blocks, item] });
-      } else saveRewards([{ id, name: title, points }, ...rewards]);
+        commit({ blocks: [...data.blocks, item] });
+      } else
+        saveRewards([
+          demo
+            ? { id, name: title, points }
+            : await api.addReward(title, points),
+          ...rewards,
+        ]);
       notify("已保存");
     });
     return ok ? "" : "保存失败，请重试";
@@ -222,16 +271,18 @@ export default function Home() {
       const task = "checked" in item;
       const done = task ? item.checked : item.completed;
       const delta = done ? -item.points : remove ? 0 : item.points;
+      if (!demo)
+        return transact(
+          task ? "task" : "block",
+          item.id,
+          remove ? "delete" : done ? "pending" : "completed",
+        );
       if (data.score + delta < 0) {
         notify("积分已使用，余额不足以撤销这次完成");
         return;
       }
       if (task) {
-        if (!demo) {
-          if (remove) await api.deleteTask(item.id);
-          else await api.updateTaskStatus(item.id, !done);
-        }
-        await commit(
+        commit(
           {
             tasks: remove
               ? data.tasks.filter((t) => t.id !== item.id)
@@ -242,11 +293,7 @@ export default function Home() {
           delta,
         );
       } else {
-        if (!demo) {
-          if (remove) await api.deleteTimeBlock(item.id);
-          else await api.updateTimeBlockStatus(item.id, !done);
-        }
-        await commit(
+        commit(
           {
             blocks: remove
               ? data.blocks.filter((t) => t.id !== item.id)
@@ -268,6 +315,8 @@ export default function Home() {
   const goals = (
     <GoalsView
       tasks={tasks}
+      today={today}
+      edit={(task) => edit({ kind: "task", title: task.title, task })}
       compact={tab === "dashboard"}
       toggle={change}
       remove={(t) => change(t, true)}
@@ -296,6 +345,14 @@ export default function Home() {
                 <span className="eyebrow">
                   PLANNER　/　{tabs.find((t) => t[0] === tab)?.[1]}
                 </span>
+                {!demo && (
+                  <button
+                    className="reset"
+                    onClick={() => api.auth().signOut()}
+                  >
+                    退出登录
+                  </button>
+                )}
                 {demo && (
                   <button
                     className="reset"
@@ -370,15 +427,17 @@ export default function Home() {
                     confirm("花费 " + r.points + " XP 兑换「" + r.name + "」？")
                   )
                     void run(async () => {
-                      if (await commit({}, -r.points))
-                        notify("已兑换 " + r.name);
+                      if (!demo) return transact("reward", r.id, "redeem");
+                      commit({}, -r.points);
+                      notify("已兑换 " + r.name);
                     });
                 }}
                 remove={(r) => {
                   if (confirm("删除这项奖励？"))
-                    void run(async () =>
-                      saveRewards(rewards.filter((x) => x.id !== r.id)),
-                    );
+                    void run(async () => {
+                      if (!demo) await api.removeReward(r.id);
+                      saveRewards(rewards.filter((x) => x.id !== r.id));
+                    });
                 }}
               />
             )}
@@ -394,7 +453,7 @@ export default function Home() {
                         ? await load(q.source.date, false)
                         : data;
                     const note = await compose(q, context, day, demo);
-                    await commit({ notes: [note, ...data.notes] });
+                    commit({ notes: [note, ...data.notes] });
                     notify("日志已保存");
                   })
                 }
@@ -405,7 +464,7 @@ export default function Home() {
                         .filter((x) => x.id === n.id || x.parentId === n.id)
                         .map((x) => x.id);
                       if (!demo) await api.deleteReflection(ids);
-                      await commit({
+                      commit({
                         notes: data.notes.filter((x) => !ids.includes(x.id)),
                       });
                     });

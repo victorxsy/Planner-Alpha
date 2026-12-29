@@ -4,9 +4,11 @@
 
 Next.js 16 · React 19 · TypeScript · Supabase · OpenAI-compatible API · Playwright
 
-[Run the demo](#run-the-demo) · [Engineering decisions](#engineering-decisions) · [Tests](#verification) · [中文说明](#中文说明)
+**[Open live demo ↗](https://victorxsy.github.io/Planner-Alpha/)** · [Run locally](#run-the-demo) · [Engineering decisions](#engineering-decisions) · [Tests](#verification) · [中文说明](#中文说明)
 
 ![Planner Alpha dashboard showing two of five tasks completed, a time-blocked schedule and a Monday–Sunday breakdown](docs/overview.png)
+
+[![CI and demo deployment](https://github.com/victorxsy/Planner-Alpha/actions/workflows/ci.yml/badge.svg)](https://github.com/victorxsy/Planner-Alpha/actions/workflows/ci.yml)
 
 ## Run the demo
 
@@ -23,7 +25,7 @@ Open [the local demo](http://localhost:3000/?demo=1). The interface is in Simpli
 
 ### A 60-second walkthrough
 
-1. **Plan** · In 目标清单, add a task and click its calendar icon. Choose a free interval. Overlaps are rejected, while back-to-back sessions are allowed.
+1. **Plan** · In 目标清单, add a task, edit its deadline with the pencil and click its calendar icon. Choose a free interval. Overlaps are rejected, while back-to-back sessions are allowed.
 2. **Execute** · Mark a task complete. The progress ring, weekday summary and XP balance update together. A scheduled block has its own completion state, so finishing one session need not finish the task.
 3. **Review** · Open 反思日志, write a note, try a follow-up and generate a sample report. Switch weeks to change the reporting window. Use 积分奖励 to spend earned points.
 
@@ -38,13 +40,14 @@ Open [the local demo](http://localhost:3000/?demo=1). The interface is in Simpli
 | --- | --- |
 | A weekly report could miss days the user never opened. | [The page](src/app/page.tsx) loads the selected Monday–Sunday range in two bounded queries for tasks and blocks. [Review composition](src/lib/journal.ts) filters notes to the same interval. |
 | UTC conversion could shift early-morning tasks to yesterday. | [Calendar helpers](src/lib/metrics.mjs) use local calendar dates. Scheduled minutes and completed block minutes are separate from the task completion rate. Neither is a stopwatch measurement. |
-| Existing Supabase rows predate threaded journaling. | [The data adapter](src/lib/plannerApi.ts) reads plain responses and structured columns. Older tables store new threads and weekly reports in a versioned text envelope without rewriting historical rows. |
+| Two devices could overwrite the XP balance. | [A PostgreSQL function](supabase/migrations/202612220001_planner.sql) serializes changes per account, records request IDs and updates completion, ledger and balance in one transaction. [Concurrent tests](tests/database.mjs) exercise duplicate completion and overdraft rollback. |
+| Personal journals need an ownership boundary. | Supabase Auth identifies the user. Row-level policies and column grants constrain direct writes. [Legacy import](supabase/import_legacy.sql) requires an explicit owner. |
 | Writing a journal entry should not require sending it to an AI provider. | **仅保存** skips inference. Explicit feedback requests pass through a [server route](src/app/api/reflect/route.ts) with a request-size check, bounded conversation history and a timeout. |
 | Reviewers need a reproducible workspace. | [Seed data](src/lib/demo.ts) uses the local week. [Browser tests](tests/browser.mjs) fix the clock, exercise all five views and regenerate the screenshots. |
 
 ### Data boundaries
 
-The demo stores changes in localStorage. Optional personal sync uses an existing single-user Supabase schema. The reward catalog stays in the browser in both modes. [Configuration and limitations](docs/setup.md) cover the database contract, model inputs and deployment boundaries.
+The demo stores changes in localStorage. Signed-in workspaces use Supabase for tasks, deadlines, time blocks, rewards, journals and XP. The public demo is exported separately without server routes or credentials. [Configuration and limitations](docs/setup.md) cover the database contract, model inputs and deployment boundaries.
 
 ## Verification
 
@@ -65,7 +68,9 @@ npm run test:browser
 SCREENSHOTS=1 npm run test:browser
 ~~~
 
-The Node tests cover local dates, cross-year weeks, duration arithmetic, interval conflicts and the legacy Supabase request format using a mock transport. The browser suite exercises local persistence, task scheduling, redemption and threaded reviews. These checks do not contact a live model or modify a real database.
+Run `npm run test:auth` with Chromium installed and no other dev server running. For PostgreSQL tests, see [the isolated test setup](docs/setup.md#local-verification).
+
+The Node tests cover local dates, cross-year weeks, duration arithmetic, interval conflicts and the Supabase request format using a mock transport. The browser suite exercises local persistence, task scheduling, redemption and threaded reviews. These checks do not contact a live model or modify a real database.
 
 ## 中文说明
 

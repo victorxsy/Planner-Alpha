@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
 
@@ -121,6 +122,21 @@ export async function POST(request: Request) {
     const origin = request.headers.get("origin");
     if (origin && new URL(origin).host !== request.headers.get("host"))
       return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+    const bearer = request.headers
+      .get("authorization")
+      ?.match(/^Bearer (.+)$/)?.[1];
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL,
+      key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (!bearer || !url || !key)
+      return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+    const {
+      data: { user },
+      error,
+    } = await createClient(url, key, {
+      auth: { persistSession: false },
+    }).auth.getUser(bearer);
+    if (error || !user)
+      return NextResponse.json({ error: "Invalid session" }, { status: 401 });
     const baseURL = process.env.OPENAI_API_BASE;
     const apiKey = process.env.OPENAI_API_KEY;
 

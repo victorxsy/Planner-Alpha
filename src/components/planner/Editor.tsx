@@ -1,3 +1,4 @@
+import type { TaskRecord } from "@/lib/plannerApi";
 import { useRef, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { groups } from "./types";
@@ -8,6 +9,7 @@ export const names = {
   reward: "添加奖励",
 };
 export function Editor({
+  task,
   kind,
   title,
   close,
@@ -15,6 +17,7 @@ export function Editor({
   busy,
 }: {
   busy: boolean;
+  task?: TaskRecord;
   kind: Kind;
   title: string;
   close: () => void;
@@ -30,7 +33,7 @@ export function Editor({
   return (
     <dialog
       ref={ref}
-      aria-label={names[kind]}
+      aria-label={task ? "编辑任务" : names[kind]}
       onCancel={(e) => {
         if (busy) e.preventDefault();
         else close();
@@ -46,7 +49,7 @@ export function Editor({
         }}
       >
         <h2>
-          {names[kind]}
+          {task ? "编辑任务" : names[kind]}
           <button
             type="button"
             disabled={busy}
@@ -69,7 +72,7 @@ export function Editor({
         {kind !== "reward" && (
           <label>
             分类
-            <select name="group">
+            <select name="group" defaultValue={task?.groupId}>
               {(kind === "task"
                 ? groups
                 : ["学习", "工作", "运动", "生活"].map((v) => [v, v])
@@ -79,6 +82,12 @@ export function Editor({
                 </option>
               ))}
             </select>
+          </label>
+        )}
+        {kind === "task" && (
+          <label>
+            截止日期（可选）
+            <input name="due" type="date" defaultValue={task?.dueDate ?? ""} />
           </label>
         )}
         {kind === "block" && (
@@ -104,7 +113,8 @@ export function Editor({
             required
             min={1}
             max={9999}
-            defaultValue={kind === "reward" ? 100 : 10}
+            readOnly={!!task}
+            defaultValue={task?.points ?? (kind === "reward" ? 100 : 10)}
           />
         </label>
         {error && <p role="alert">{error}</p>}

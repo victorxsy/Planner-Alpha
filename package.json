@@ -9,7 +9,10 @@
     "lint": "eslint",
     "test": "node --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "test:db": "node tests/database.mjs",
+    "build:demo": "node scripts/pages.mjs",
+    "test:auth": "sh scripts/auth-test.sh"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.114.0",
@@ -27,6 +30,7 @@
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
+    "pg": "^8.23.1",
     "playwright": "^1.58.2",
     "tailwindcss": "^4",
     "typescript": "^5"

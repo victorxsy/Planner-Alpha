@@ -2,10 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 // Run the real Supabase query builder against a process-local transport.
-test("legacy schema: week filters, writes, threaded notes and deletion", async (t) => {
+test("owner-scoped schema: week filters, writes, threaded notes and deletion", async (t) => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:9999";
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test";
-  const tables = { tasks: [], time_blocks: [], reflections: [] };
+  const tables = { planner_tasks: [], planner_blocks: [], planner_notes: [] };
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const parsed = new URL(url);
@@ -15,11 +15,7 @@ test("legacy schema: week filters, writes, threaded notes and deletion", async (
     requests.push({ parsed, payload });
     if (options.method === "GET") return Response.json(rows);
     if (options.method === "DELETE") return new Response(null, { status: 204 });
-    if (name === "reflections" && "parent_id" in payload)
-      return Response.json(
-        { code: "PGRST204", message: "missing parent_id" },
-        { status: 400 },
-      );
+    if (name === "planner_apply") return Response.json(20);
     if (options.method === "PATCH") Object.assign(rows[0], payload);
     else rows.unshift({ ...payload, id: String(rows.length + 1) });
     return Response.json(rows[0]);
@@ -39,24 +35,27 @@ test("legacy schema: week filters, writes, threaded notes and deletion", async (
     category: "学习",
     completed: false,
   });
-  assert.deepEqual(tables.tasks[0], {
+  assert.deepEqual(tables.planner_tasks[0], {
     ...base,
     id: "1",
     type: "temporary",
-    status: "pending",
+    due_date: null,
   });
-  assert.deepEqual(tables.time_blocks[0], {
+  assert.deepEqual(tables.planner_blocks[0], {
     ...base,
     id: "1",
     category: "学习",
     start_time: "10:00",
     end_time: "11:00",
-    status: "pending",
   });
-  for (const done of [true, false]) {
-    assert.equal((await api.updateTaskStatus("1", done)).checked, done);
-    assert.equal((await api.updateTimeBlockStatus("1", done)).completed, done);
-  }
+  const key = crypto.randomUUID();
+  await api.apply("task", "1", "completed", key);
+  assert.deepEqual(requests.at(-1).payload, {
+    p_kind: "task",
+    p_id: "1",
+    p_action: "completed",
+    p_request: key,
+  });
   const input = {
     date: base.date,
     emoji: "🙂",

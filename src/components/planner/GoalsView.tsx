@@ -1,13 +1,17 @@
-import { CalendarPlus, Trash2, Check } from "lucide-react";
+import { Pencil, CalendarPlus, Trash2, Check } from "lucide-react";
 import type { TaskRecord } from "@/lib/plannerApi";
 import { groups } from "./types";
 export function GoalsView({
+  today,
+  edit,
   tasks,
   toggle,
   remove,
   schedule,
   compact = false,
 }: {
+  today: string;
+  edit: (task: TaskRecord) => void;
   tasks: TaskRecord[];
   toggle: (t: TaskRecord) => void;
   remove: (t: TaskRecord) => void;
@@ -31,6 +35,12 @@ export function GoalsView({
           onClick={() => toggle(t)}
         >
           {t.title}
+          {t.dueDate && (
+            <small className={!t.checked && t.dueDate < today ? "late" : ""}>
+              {!t.checked && t.dueDate < today ? "已逾期 · " : "截止 "}
+              {t.dueDate}
+            </small>
+          )}
         </button>
         {!compact && (
           <button
@@ -40,6 +50,16 @@ export function GoalsView({
             onClick={() => schedule(t.title)}
           >
             <CalendarPlus />
+          </button>
+        )}
+        {!compact && (
+          <button
+            className="icon"
+            aria-label={"编辑 " + t.title}
+            title="编辑任务"
+            onClick={() => edit(t)}
+          >
+            <Pencil />
           </button>
         )}
         <small>+{t.points} XP</small>
