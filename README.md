@@ -1,36 +1,74 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Planner Alpha
 
-## Getting Started
+**A personal planner that turns a week of tasks, time blocks and journal entries into a review you can act on.**
 
-First, run the development server:
+Next.js 16 · React 19 · TypeScript · Supabase · OpenAI-compatible API · Playwright
 
-```bash
+[Run the demo](#run-the-demo) · [Engineering decisions](#engineering-decisions) · [Tests](#verification) · [中文说明](#中文说明)
+
+![Planner Alpha dashboard showing two of five tasks completed, a time-blocked schedule and a Monday–Sunday breakdown](docs/overview.png)
+
+## Run the demo
+
+Use Node.js 24 and npm. No database, API key or sign-in is required.
+
+~~~sh
+git clone https://github.com/victorxsy/Planner-Alpha.git
+cd Planner-Alpha
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+~~~
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [the local demo](http://localhost:3000/?demo=1). The interface is in Simplified Chinese. The sample workspace lives in this browser. **演示 · 重置** restores it without touching cloud data. Demo feedback is deterministic and makes no model requests.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### A 60-second walkthrough
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. **Plan** · In 目标清单, add a task and click its calendar icon. Choose a free interval. Overlaps are rejected, while back-to-back sessions are allowed.
+2. **Execute** · Mark a task complete. The progress ring, weekday summary and XP balance update together. A scheduled block has its own completion state, so finishing one session need not finish the task.
+3. **Review** · Open 反思日志, write a note, try a follow-up and generate a sample report. Switch weeks to change the reporting window. Use 积分奖励 to spend earned points.
 
-## Learn More
+<table>
+<tr><td width="26%"><img src="docs/mobile.png" alt="Mobile overview and bottom navigation"></td><td><img src="docs/journal.png" alt="Mood selection, journal search, weekly review and threaded reply"></td></tr>
+<tr><td>Mobile overview</td><td>Journal and weekly review</td></tr>
+</table>
 
-To learn more about Next.js, take a look at the following resources:
+## Engineering decisions
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Problem | Implementation |
+| --- | --- |
+| A weekly report could miss days the user never opened. | [The page](src/app/page.tsx) loads the selected Monday–Sunday range in two bounded queries for tasks and blocks. [Review composition](src/lib/journal.ts) filters notes to the same interval. |
+| UTC conversion could shift early-morning tasks to yesterday. | [Calendar helpers](src/lib/metrics.mjs) use local calendar dates. Scheduled minutes and completed block minutes are separate from the task completion rate. Neither is a stopwatch measurement. |
+| Existing Supabase rows predate threaded journaling. | [The data adapter](src/lib/plannerApi.ts) reads plain responses and structured columns. Older tables store new threads and weekly reports in a versioned text envelope without rewriting historical rows. |
+| Writing a journal entry should not require sending it to an AI provider. | **仅保存** skips inference. Explicit feedback requests pass through a [server route](src/app/api/reflect/route.ts) with a request-size check, bounded conversation history and a timeout. |
+| Reviewers need a reproducible workspace. | [Seed data](src/lib/demo.ts) uses the local week. [Browser tests](tests/browser.mjs) fix the clock, exercise all five views and regenerate the screenshots. |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Data boundaries
 
-## Deploy on Vercel
+The demo stores changes in localStorage. Optional personal sync uses an existing single-user Supabase schema. The reward catalog stays in the browser in both modes. [Configuration and limitations](docs/setup.md) cover the database contract, model inputs and deployment boundaries.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Verification
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+~~~sh
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm start
+~~~
+
+With the server running, use a second terminal for the Chromium flow.
+
+~~~sh
+npx playwright install chromium
+npm run test:browser
+# Optional on macOS/Linux: regenerate the three README images
+SCREENSHOTS=1 npm run test:browser
+~~~
+
+The Node tests cover local dates, cross-year weeks, duration arithmetic, interval conflicts and the legacy Supabase request format using a mock transport. The browser suite exercises local persistence, task scheduling, redemption and threaded reviews. These checks do not contact a live model or modify a real database.
+
+## 中文说明
+
+Planner Alpha 把每日目标、时间安排和反思放在一起。概览中的完成率来自当日任务，已完成时段按勾选的时间块累加。点击周进度可切换日期，周报按所选日期所在的自然周汇总。
+
+首次使用可以直接运行上面的演示，无需密钥。演示数据保存在当前浏览器，示例回复由本地生成。真实同步与 AI 功能的配置见[个人环境说明](docs/setup.md)。

@@ -3,11 +3,21 @@ import { createClient } from "@supabase/supabase-js";
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error("Missing Supabase environment variables");
+export const configured = Boolean(
+  supabaseUrl &&
+    supabaseAnonKey &&
+    (process.env.NODE_ENV !== "production" ||
+      process.env.NEXT_PUBLIC_PRIVATE_SYNC === "1"),
+);
+function connect() {
+  if (!supabaseUrl || !supabaseAnonKey)
+    throw new Error("Missing Supabase configuration");
+  return createClient(supabaseUrl, supabaseAnonKey);
 }
-
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
+let client: ReturnType<typeof connect> | undefined;
+function db() {
+  return (client ??= connect());
+}
 
 export type TaskRow = {
   id: string | number;
@@ -126,15 +136,26 @@ function unpackReflection(row: ReflectionRow): ReflectionRow {
   if (!row.ai_response?.startsWith(legacyPrefix)) return row;
   try {
     const value = JSON.parse(row.ai_response.slice(legacyPrefix.length));
-    if (typeof value.ai_response !== "string" ||
-        !["weekly", "follow_up"].includes(value.reflection_type) ||
-        !Array.isArray(value.chat_history) ||
-        !value.chat_history.every((chat: ReflectionChatRow) =>
-          chat && typeof chat.content === "string" && ["user", "assistant"].includes(chat.role))) {
+    if (
+      typeof value.ai_response !== "string" ||
+      !["weekly", "follow_up"].includes(value.reflection_type) ||
+      !Array.isArray(value.chat_history) ||
+      !value.chat_history.every(
+        (chat: ReflectionChatRow) =>
+          chat &&
+          typeof chat.content === "string" &&
+          ["user", "assistant"].includes(chat.role),
+      )
+    ) {
       return row;
     }
-    return { ...row, ai_response: value.ai_response, parent_id: value.parent_id,
-      chat_history: value.chat_history, reflection_type: value.reflection_type };
+    return {
+      ...row,
+      ai_response: value.ai_response,
+      parent_id: value.parent_id,
+      chat_history: value.chat_history,
+      reflection_type: value.reflection_type,
+    };
   } catch {
     return row;
   }
@@ -166,33 +187,62 @@ function buildFallbackChatHistory(input: {
   createdAt: string;
 }): ReflectionChatRecord[] {
   return [
-    { id: `user-${input.createdAt}`, role: "user", content: input.content, createdAt: input.createdAt },
-    { id: `assistant-${input.createdAt}`, role: "assistant", content: input.aiResponse, createdAt: input.createdAt },
+    {
+      id: `user-${input.createdAt}`,
+      role: "user",
+      content: input.content,
+      createdAt: input.createdAt,
+    },
+    {
+      id: `assistant-${input.createdAt}`,
+      role: "assistant",
+      content: input.aiResponse,
+      createdAt: input.createdAt,
+    },
   ];
 }
 
 export async function fetchProfile() {
-  const { data, error } = await supabase.from("user_profile").select("*").limit(1).maybeSingle<UserProfileRow>();
+  const { data, error } = await db()
+    .from("user_profile")
+    .select("*")
+    .limit(1)
+    .maybeSingle<UserProfileRow>();
   if (error) throw error;
   return { id: String(data?.id ?? "1"), totalPoints: data?.total_points ?? 0 };
 }
 
-export async function updateProfilePoints(totalPoints: number) {
-  const { data, error } = await supabase.from("user_profile").upsert({ id: 1, total_points: totalPoints }).select("*").single<UserProfileRow>();
+export async function updateProfilePoints(totalPoints: number, id: string) {
+  const { data, error } = await db()
+    .from("user_profile")
+    .upsert({ id, total_points: totalPoints })
+    .select("*")
+    .single<UserProfileRow>();
   if (error) throw error;
   return { id: String(data.id), totalPoints: data.total_points };
 }
 
-export async function fetchTasksByDate(date: string) {
-  const { data, error } = await supabase.from("tasks").select("*").eq("date", date).order("id", { ascending: true });
+export async function fetchTasksByDate(date: string, end = date) {
+  const { data, error } = await db()
+    .from("tasks")
+    .select("*")
+    .gte("date", date)
+    .lte("date", end)
+    .order("id", { ascending: true });
   if (error) throw error;
   return (data ?? []).map((row) => mapTask(row as TaskRow));
 }
 
 export async function insertTask(input: Omit<TaskRecord, "id">) {
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("tasks")
-    .insert({ title: input.title, type: input.groupId, status: input.checked ? "completed" : "pending", points: input.points, date: input.date })
+    .insert({
+      title: input.title,
+      type: input.groupId,
+      status: input.checked ? "completed" : "pending",
+      points: input.points,
+      date: input.date,
+    })
     .select("*")
     .single<TaskRow>();
   if (error) throw error;
@@ -200,24 +250,36 @@ export async function insertTask(input: Omit<TaskRecord, "id">) {
 }
 
 export async function updateTaskStatus(id: string, checked: boolean) {
-  const { data, error } = await supabase.from("tasks").update({ status: checked ? "completed" : "pending" }).eq("id", id).select("*").single<TaskRow>();
+  const { data, error } = await db()
+    .from("tasks")
+    .update({ status: checked ? "completed" : "pending" })
+    .eq("id", id)
+    .select("*")
+    .single<TaskRow>();
   if (error) throw error;
   return mapTask(data);
 }
 
 export async function deleteTask(id: string) {
-  const { error } = await supabase.from("tasks").delete().eq("id", id);
+  const { error } = await db().from("tasks").delete().eq("id", id);
   if (error) throw error;
 }
 
-export async function fetchTimeBlocksByDate(date: string) {
-  const { data, error } = await supabase.from("time_blocks").select("*").eq("date", date).order("start_time", { ascending: true });
+export async function fetchTimeBlocksByDate(date: string, end = date) {
+  const { data, error } = await db()
+    .from("time_blocks")
+    .select("*")
+    .gte("date", date)
+    .lte("date", end)
+    .order("start_time", { ascending: true });
   if (error) throw error;
   return (data ?? []).map((row) => mapTimeBlock(row as TimeBlockRow));
 }
 
-export async function insertTimeBlock(input: Omit<TimeBlockRecord, "id" | "status">) {
-  const { data, error } = await supabase
+export async function insertTimeBlock(
+  input: Omit<TimeBlockRecord, "id" | "status">,
+) {
+  const { data, error } = await db()
     .from("time_blocks")
     .insert({
       start_time: input.startTime,
@@ -235,45 +297,48 @@ export async function insertTimeBlock(input: Omit<TimeBlockRecord, "id" | "statu
 }
 
 export async function updateTimeBlockStatus(id: string, completed: boolean) {
-  const { data, error } = await supabase.from("time_blocks")
+  const { data, error } = await db()
+    .from("time_blocks")
     .update({ status: completed ? "completed" : "pending" })
-    .eq("id", id).select("*").single<TimeBlockRow>();
+    .eq("id", id)
+    .select("*")
+    .single<TimeBlockRow>();
   if (error) throw error;
   return mapTimeBlock(data);
 }
 
 export async function deleteTimeBlock(id: string) {
-  const { error } = await supabase.from("time_blocks").delete().eq("id", id);
+  const { error } = await db().from("time_blocks").delete().eq("id", id);
   if (error) throw error;
 }
 
 let legacyReflections = false;
 
 export async function fetchReflections() {
-  const { data, error } = await supabase.from("reflections").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false });
+  const { data, error } = await db()
+    .from("reflections")
+    .select("*")
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
   if (error) throw error;
   if (data?.length) {
-    legacyReflections = !["parent_id", "reflection_type", "chat_history"].every(key => key in data[0]);
+    legacyReflections = !["parent_id", "reflection_type", "chat_history"].every(
+      (key) => key in data[0],
+    );
   }
   return (data ?? []).map((row) => {
     const mapped = mapReflection(row as ReflectionRow);
     return mapped.chatHistory.length > 0
       ? mapped
-      : { ...mapped, chatHistory: buildFallbackChatHistory({ content: mapped.content, aiResponse: mapped.aiResponse, createdAt: mapped.createdAt }) };
-  });
-}
-
-export async function fetchRecentReflections(days = 7) {
-  const threshold = new Date();
-  threshold.setDate(threshold.getDate() - Math.max(0, days - 1));
-  const key = threshold.toISOString().slice(0, 10);
-  const { data, error } = await supabase.from("reflections").select("*").gte("date", key).order("date", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false });
-  if (error) throw error;
-  return (data ?? []).map((row) => {
-    const mapped = mapReflection(row as ReflectionRow);
-    return mapped.chatHistory.length > 0
-      ? mapped
-      : { ...mapped, chatHistory: buildFallbackChatHistory({ content: mapped.content, aiResponse: mapped.aiResponse, createdAt: mapped.createdAt }) };
+      : {
+          ...mapped,
+          chatHistory: buildFallbackChatHistory({
+            content: mapped.content,
+            aiResponse: mapped.aiResponse,
+            createdAt: mapped.createdAt,
+          }),
+        };
   });
 }
 
@@ -287,7 +352,9 @@ type ReflectionInsertInput = {
   chatHistory?: ReflectionChatRecord[];
 };
 
-export async function insertReflectionWithResponse(input: ReflectionInsertInput) {
+export async function insertReflectionWithResponse(
+  input: ReflectionInsertInput,
+) {
   const payload = {
     content: input.content,
     emoji: input.emoji,
@@ -305,27 +372,39 @@ export async function insertReflectionWithResponse(input: ReflectionInsertInput)
   };
 
   const save = (row: Partial<ReflectionRow>) =>
-    supabase.from("reflections").insert(row).select("*").single<ReflectionRow>();
+    db().from("reflections").insert(row).select("*").single<ReflectionRow>();
 
   // An empty table provides no column names. Retry only on a missing-column error.
   let result = legacyReflections ? null : await save(payload);
   if (result?.error) {
     const { code, message } = result.error;
-    if (!["PGRST204", "42703"].includes(code) ||
-        !["parent_id", "chat_history", "reflection_type"].some(key => message.includes(key))) {
+    if (
+      !["PGRST204", "42703"].includes(code) ||
+      !["parent_id", "chat_history", "reflection_type"].some((key) =>
+        message.includes(key),
+      )
+    ) {
       throw result.error;
     }
     legacyReflections = true;
   }
   if (!result || result.error) {
-    const response = payload.reflection_type === "daily" ? input.aiResponse :
-      legacyPrefix + JSON.stringify({
-        ai_response: payload.ai_response,
-        parent_id: payload.parent_id,
-        reflection_type: payload.reflection_type,
-        chat_history: payload.chat_history ?? [],
-      });
-    result = await save({ content: input.content, emoji: input.emoji, ai_response: response, date: input.date });
+    const response =
+      payload.reflection_type === "daily"
+        ? input.aiResponse
+        : legacyPrefix +
+          JSON.stringify({
+            ai_response: payload.ai_response,
+            parent_id: payload.parent_id,
+            reflection_type: payload.reflection_type,
+            chat_history: payload.chat_history ?? [],
+          });
+    result = await save({
+      content: input.content,
+      emoji: input.emoji,
+      ai_response: response,
+      date: input.date,
+    });
   }
   const { data, error } = result;
   if (error) throw error;
@@ -337,15 +416,24 @@ export async function insertReflectionWithResponse(input: ReflectionInsertInput)
         ? mapped.chatHistory
         : input.chatHistory && input.chatHistory.length > 0
           ? input.chatHistory
-          : buildFallbackChatHistory({ content: mapped.content, aiResponse: mapped.aiResponse, createdAt: mapped.createdAt }),
+          : buildFallbackChatHistory({
+              content: mapped.content,
+              aiResponse: mapped.aiResponse,
+              createdAt: mapped.createdAt,
+            }),
   };
 }
 
-export async function insertFollowUpReflection(input: ReflectionInsertInput & { parentId: string }) {
-  return insertReflectionWithResponse({ ...input, reflectionType: "follow_up" });
+export async function insertFollowUpReflection(
+  input: ReflectionInsertInput & { parentId: string },
+) {
+  return insertReflectionWithResponse({
+    ...input,
+    reflectionType: "follow_up",
+  });
 }
 
-export async function deleteReflection(id: string) {
-  const { error } = await supabase.from("reflections").delete().eq("id", id);
+export async function deleteReflection(ids: string[]) {
+  const { error } = await db().from("reflections").delete().in("id", ids);
   if (error) throw error;
 }

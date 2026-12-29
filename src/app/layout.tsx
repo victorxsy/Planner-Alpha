@@ -1,27 +1,13 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
 export const metadata: Metadata = {
-  title: "AI Planner | 让每一天更有方向",
-  description: "AI 时间规划与反思工作台",
+  title: "Planner Alpha · 个人计划与复盘",
+  description: "安排任务与时间块，用真实的完成记录回顾每一周。",
 };
-
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="flex min-h-full flex-col">{children}
-        suppressHydrationWarning</body>
+    <html lang="zh-CN">
+      <body>{children}</body>
     </html>
   );
 }

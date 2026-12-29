@@ -15,8 +15,19 @@ type ConversationMessage = {
 };
 
 type PlannerContext = {
-  tasks?: Array<{ title: string; checked: boolean; points: number; group?: string }>;
-  timeBlocks?: Array<{ title: string; completed: boolean; category?: string; points: number; status?: string }>;
+  tasks?: Array<{
+    title: string;
+    checked: boolean;
+    points: number;
+    group?: string;
+  }>;
+  timeBlocks?: Array<{
+    title: string;
+    completed: boolean;
+    category?: string;
+    points: number;
+    status?: string;
+  }>;
 };
 
 type ReflectRequestBody = {
@@ -54,7 +65,11 @@ function formatHistory(history: ReflectionHistoryItem[] | undefined) {
 
   return history
     .map((item, index) => {
-      const segments = [`${index + 1}. 日期：${item.date}`, `情绪：${item.emoji}`, `内容：${item.content}`];
+      const segments = [
+        `${index + 1}. 日期：${item.date}`,
+        `情绪：${item.emoji}`,
+        `内容：${item.content}`,
+      ];
       if (item.aiResponse) {
         segments.push(`上一轮建议：${item.aiResponse}`);
       }
@@ -73,13 +88,19 @@ function formatPlannerContext(context: PlannerContext | undefined) {
 
   const taskLine = context.tasks?.length
     ? context.tasks
-        .map((item) => `${item.title}（${item.checked ? "已完成" : "未完成"}，${item.points}分${item.group ? `，${item.group}` : ""}）`)
+        .map(
+          (item) =>
+            `${item.title}（${item.checked ? "已完成" : "未完成"}，${item.points}分${item.group ? `，${item.group}` : ""}）`,
+        )
         .join("；")
     : "暂无任务数据";
 
   const blockLine = context.timeBlocks?.length
     ? context.timeBlocks
-        .map((item) => `${item.title}（${item.completed ? "已完成" : item.status ?? "未完成"}${item.category ? `，${item.category}` : ""}，${item.points}分）`)
+        .map(
+          (item) =>
+            `${item.title}（${item.completed ? "已完成" : (item.status ?? "未完成")}${item.category ? `，${item.category}` : ""}，${item.points}分）`,
+        )
         .join("；")
     : "暂无时间块数据";
 
@@ -88,23 +109,62 @@ function formatPlannerContext(context: PlannerContext | undefined) {
 
 export async function POST(request: Request) {
   try {
+    if (
+      process.env.NODE_ENV === "production" &&
+      process.env.ENABLE_PRIVATE_AI !== "1"
+    ) {
+      return NextResponse.json(
+        { error: "AI disabled for public demo" },
+        { status: 403 },
+      );
+    }
+    const origin = request.headers.get("origin");
+    if (origin && new URL(origin).host !== request.headers.get("host"))
+      return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
     const baseURL = process.env.OPENAI_API_BASE;
     const apiKey = process.env.OPENAI_API_KEY;
 
     if (!baseURL || !apiKey) {
-      return NextResponse.json({ error: "Missing OpenAI configuration" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Missing OpenAI configuration" },
+        { status: 500 },
+      );
     }
 
-    const body = (await request.json()) as ReflectRequestBody;
+    const raw = await request.text();
+    if (raw.length > 64000)
+      return NextResponse.json({ error: "Request too large" }, { status: 413 });
+    const body = JSON.parse(raw) as ReflectRequestBody;
+    if (
+      !body ||
+      typeof body.content !== "string" ||
+      [
+        body.history,
+        body.conversation,
+        body.plannerContext?.tasks,
+        body.plannerContext?.timeBlocks,
+      ].some((v) => v != null && !Array.isArray(v))
+    )
+      return NextResponse.json({ error: "Invalid request" }, { status: 400 });
     const content = body.content?.trim() ?? "";
     const emoji = body.emoji?.trim() ?? "🙂";
     const userQuestion = body.userQuestion?.trim() ?? "";
     const conversation = (body.conversation ?? [])
-      .filter((message) => (message.role === "user" || message.role === "assistant") && message.content?.trim())
-      .map((message) => ({ role: message.role, content: message.content.trim() }));
+      .filter(
+        (message) =>
+          (message.role === "user" || message.role === "assistant") &&
+          message.content?.trim(),
+      )
+      .map((message) => ({
+        role: message.role,
+        content: message.content.trim(),
+      }));
 
     if (!body.weeklyReview && !content && !userQuestion) {
-      return NextResponse.json({ error: "content or userQuestion is required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "content or userQuestion is required" },
+        { status: 400 },
+      );
     }
 
     const historyText = formatHistory(body.history);
@@ -128,17 +188,21 @@ export async function POST(request: Request) {
       role: message.role,
       content: message.content,
     }));
-    if (userQuestion) {
-      conversationMessages.push({ role: "user", content: userQuestion });
-    }
 
-    const openai = new OpenAI({ baseURL, apiKey });
+    const openai = new OpenAI({
+      baseURL,
+      apiKey,
+      timeout: 40000,
+      maxRetries: 0,
+    });
     const completion = await openai.chat.completions.create({
-      model: "deepseek-chat",
+      model: process.env.OPENAI_MODEL || "deepseek-chat",
+      max_tokens: 1200,
       temperature: body.weeklyReview ? 0.7 : 0.8,
       messages: [
         { role: "system", content: systemPrompt },
-        ...(conversationMessages.length > 0 ? conversationMessages : [{ role: "user" as const, content: userPrompt }]),
+        ...conversationMessages.slice(-16),
+        { role: "user", content: userPrompt },
       ],
     });
 
@@ -149,7 +213,11 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ai_response: aiResponse });
   } catch (error) {
-    console.error("/api/reflect error", error);
-    return NextResponse.json({ error: "Failed to generate reflection" }, { status: 500 });
+    if (error instanceof SyntaxError || error instanceof TypeError)
+      return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Failed to generate reflection" },
+      { status: 500 },
+    );
   }
 }

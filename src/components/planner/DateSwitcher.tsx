@@ -1,57 +1,41 @@
-import { CalendarDays } from "lucide-react";
-
-type DateSwitcherProps = {
-  selectedDate: string;
-  todayDate: string;
-  tomorrowDate: string;
-  label: string;
-  onChange: (date: string) => void;
-};
-
+import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
+import { shift } from "@/lib/metrics.mjs";
 export function DateSwitcher({
-  selectedDate,
-  todayDate,
-  tomorrowDate,
-  label,
-  onChange,
-}: DateSwitcherProps) {
-  const isToday = selectedDate === todayDate;
-  const isTomorrow = selectedDate === tomorrowDate;
-
+  day,
+  today,
+  select,
+}: {
+  day: string;
+  today: string;
+  select: (v: string) => void;
+}) {
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-      <div className="flex items-center gap-2 text-slate-500">
-        <CalendarDays size={16} className="text-teal-600" />
-        <span className="text-sm font-medium text-slate-700">{label}</span>
-      </div>
-
-      <div className="flex items-center gap-2 rounded-xl bg-slate-100 p-1">
-        <button
-          type="button"
-          onClick={() => onChange(todayDate)}
-          className={`rounded-lg px-3 py-1.5 text-sm transition ${
-            isToday ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          今天
-        </button>
-        <button
-          type="button"
-          onClick={() => onChange(tomorrowDate)}
-          className={`rounded-lg px-3 py-1.5 text-sm transition ${
-            isTomorrow ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          明天
-        </button>
-      </div>
-
-      <input
-        type="date"
-        value={selectedDate}
-        onChange={(event) => onChange(event.target.value)}
-        className="rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none transition focus:border-teal-400 focus:ring-2 focus:ring-teal-100"
-      />
+    <div className="datebar">
+      <button aria-label="前一天" onClick={() => select(shift(day, -1))}>
+        <ChevronLeft />
+      </button>
+      <label>
+        <CalendarDays size={17} />
+        <span>
+          {day.slice(0, 4)}年{Number(day.slice(5, 7))}月{Number(day.slice(8))}日
+          · 周{"日一二三四五六"[new Date(day + "T12:00:00").getDay()]}
+        </span>
+        <input
+          type="date"
+          min="1000-01-01"
+          max="9999-12-31"
+          aria-label="选择日期"
+          value={day}
+          onChange={(e) => {
+            if (e.target.validity.valid && e.target.value)
+              select(e.target.value);
+          }}
+        />
+      </label>
+      <button aria-label="后一天" onClick={() => select(shift(day, 1))}>
+        <ChevronRight />
+      </button>
+      <button onClick={() => select(today)}>今天</button>
     </div>
   );
 }

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 280" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="sky" x2="1" y2=".35"><stop stop-color="#0c4546"/><stop offset=".6" stop-color="#73b6b1"/><stop offset="1" stop-color="#f8dcaa"/></linearGradient>
+<linearGradient id="mist"><stop stop-color="#103e40"/><stop offset=".32" stop-color="#103e40" stop-opacity=".86"/><stop offset=".68" stop-color="#103e40" stop-opacity="0"/></linearGradient>
+<path id="tree" d="M0 0l-5 13 3-1-6 12 4-2-7 15 10-2v6h2v-6l10 2-7-15 4 2-6-12 3 1Z"/>
+<g id="grove"><use href="#tree" transform="translate(0 6) scale(.8)"/><use href="#tree" x="12"/><use href="#tree" transform="translate(23 12) scale(.65)"/><use href="#tree" x="31" y="4"/></g>
+<filter id="noise"><feTurbulence type="fractalNoise" baseFrequency=".65" numOctaves="3" stitchTiles="stitch"/></filter>
+</defs>
+<path fill="url(#sky)" d="M0 0H1100V280H0Z"/>
+<circle cx="746" cy="94" r="52" fill="#ffe9b0"/>
+<g fill="none" stroke="#fff3c9" opacity=".4"><circle cx="746" cy="94" r="65"/><circle cx="746" cy="94" r="83"/></g>
+<path fill="#9bc6b9" d="M300 177L520 70l23 4 59-30 16 15 35 8 66 46 23-10 28 11 63-53 22 12 30-18 86 57 129-76V280H300Z"/>
+<path fill="#609e97" d="M260 150L500 56l40 34 24 4 32 31 90 46 68-18 104-57 38-3 75-51 129 121V280H260Z"/>
+<path fill="#397e7a" d="M220 122L400 49l67 51 37 6 26 28 49 7 78 42 55 10 122-38 114-9 152-65V280H220Z"/>
+<path fill="#b5d4b9" d="M450 187H1100V280H450Z"/>
+<path fill="#fbe5a3" d="M715 188h61l-24 4 34 2-60 3 21 2-50 2 41-7-37-2zM730 204h39l-67 5zM658 222l88-9-21 7z"/>
+<path fill="#1d6060" d="M0 115L380 81l93 78 83 16 89 26-133 7 152 23L490 280H0ZM1100 96L900 169l-89 14-40 10 140 5 189-8Z"/>
+<g fill="#104746"><use href="#grove" x="490" y="175"/><use href="#grove" transform="translate(532 191) scale(.7)"/><use href="#grove" x="842" y="180"/><use href="#grove" x="884" y="170"/><use href="#grove" transform="translate(930 139) scale(1.6)"/><use href="#grove" transform="translate(995 116) scale(2)"/><use href="#grove" transform="translate(1060 89) scale(2.4)"/>
+<path d="M0 161L520 205l68 11 70 48 66-15 78-23 48-14 250-47V280H0Z"/></g>
+<path fill="#0b373b" d="M0 187L457 211l175 58 85 5 134-30 249-48V280H0Z"/>
+<g stroke="#265653" fill="none" stroke-width="2" stroke-linecap="round"><path d="M631 44q6-2 11 4 5-9 12-8M664 65q5-1 8 3 4-7 9-6M605 58q4 0 7 4 2-5 7-6"/></g>
+<path fill="url(#mist)" d="M0 0H1100V280H0Z"/><path filter="url(#noise)" opacity=".095" d="M0 0H1100V280H0Z"/>
+</svg>
