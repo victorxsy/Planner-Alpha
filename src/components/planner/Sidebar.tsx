@@ -5,9 +5,8 @@ import {
   BookOpen,
   Gift,
   Hexagon,
-  Cloud,
-  HardDrive,
 } from "lucide-react";
+import { Account } from "./Account";
 import type { Tab } from "./types";
 export const tabs = [
   ["dashboard", "概览", PanelsTopLeft],
@@ -19,12 +18,14 @@ export const tabs = [
 export function Sidebar({
   tab,
   go,
-  score,
+  data, days, user,
   demo,
 }: {
   tab: Tab;
   go: (t: Tab) => void;
-  score: number;
+  data: import("@/lib/demo").Data;
+  days: string[];
+  user?: import("@supabase/supabase-js").User;
   demo: boolean;
 }) {
   return (
@@ -47,12 +48,9 @@ export function Sidebar({
       <footer>
         <button onClick={() => go("rewards")}>
           <Hexagon size={18} />
-          {score} XP
+          {data.score} XP
         </button>
-        <small>
-          {demo ? <HardDrive size={15} /> : <Cloud size={15} />}
-          {demo ? "演示 · 本机保存" : "Supabase · 云端"}
-        </small>
+        <Account data={data} days={days} demo={demo} user={user} />
       </footer>
     </aside>
   );

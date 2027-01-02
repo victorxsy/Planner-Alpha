@@ -48,6 +48,16 @@ import assert from "node:assert/strict";
 
     await btn("新建任务").waitFor();
     await shot("overview");
+    await click("个人中心");
+    await page.getByText("2026-08-31 至 2026-09-06").waitFor();
+    await click("账号设置");
+    await page.getByLabel("昵称").fill("小林");
+    await click("头像 🦊");
+    await click("保存资料");
+    await click("关闭个人中心");
+    await page.reload();
+    await btn("个人中心").getByText("小林").waitFor();
+    assert.match(await btn("个人中心").innerText(), /🦊/);
     await page.setViewportSize({ width: 320, height: 710 });
     assert(
       await page.evaluate(

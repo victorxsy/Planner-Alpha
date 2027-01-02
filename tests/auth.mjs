@@ -27,6 +27,10 @@ try {
         token_type: "bearer",
         user,
       });
+    if (url.pathname === "/auth/v1/user") {
+      if (req.method() === "PUT") user.user_metadata = req.postDataJSON().data;
+      return respond(user);
+    }
     if (url.pathname === "/auth/v1/logout")
       return route.fulfill({ status: 204 });
     if (url.pathname.endsWith("/planner_profiles"))
@@ -48,6 +52,13 @@ try {
   await button("77 XP").waitFor();
   await page.reload();
   await button("77 XP").waitFor();
+  await button("个人中心").click();
+  await button("账号设置").click();
+  await page.getByLabel("昵称").fill("云端昵称");
+  await button("保存资料").click();
+  await page.getByRole("dialog").getByText("云端昵称").waitFor();
+  assert.equal(user.user_metadata.planner_name, "云端昵称");
+  await button("账号设置").click();
   await button("退出登录").click();
   await button("登录").waitFor();
   assert.equal(await button("77 XP").count(), 0);

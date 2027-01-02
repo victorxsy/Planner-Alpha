@@ -50,6 +50,7 @@ async function load(day: string, demo: boolean): Promise<Data> {
 }
 export default function Home() {
   const [mode, setMode] = useState<string>();
+  const [user, setUser] = useState<import("@supabase/supabase-js").User>();
   useEffect(() => {
     if (
       !api.configured ||
@@ -60,14 +61,17 @@ export default function Home() {
     }
     const { data } = api
       .auth()
-      .onAuthStateChange((_, session) => setMode(session?.user.id ?? "guest"));
+      .onAuthStateChange((_, session) => {
+        setUser(session?.user);
+        setMode(session?.user.id ?? "guest");
+      });
     return () => data.subscription.unsubscribe();
   }, []);
   if (!mode) return <div className="loading">正在确认登录状态…</div>;
   if (mode === "guest") return <Auth />;
-  return <Workspace key={mode} demo={mode === "demo"} />;
+  return <Workspace user={user} key={mode} demo={mode === "demo"} />;
 }
-function Workspace({ demo: local }: { demo: boolean }) {
+function Workspace({ demo: local, user }: { demo: boolean; user?: import("@supabase/supabase-js").User }) {
   const [view, setView] = useState<{
     data: Data;
     day: string;
@@ -337,7 +341,7 @@ function Workspace({ demo: local }: { demo: boolean }) {
   return (
     <>
       <div className="shell" inert={busy}>
-        <Sidebar tab={tab} go={go} demo={demo} score={data.score} />
+        <Sidebar tab={tab} go={go} demo={demo} data={data} days={days} user={user} />
         <main>
           <div className="wrap">
             <div className="top">
@@ -345,14 +349,6 @@ function Workspace({ demo: local }: { demo: boolean }) {
                 <span className="eyebrow">
                   PLANNER　/　{tabs.find((t) => t[0] === tab)?.[1]}
                 </span>
-                {!demo && (
-                  <button
-                    className="reset"
-                    onClick={() => api.auth().signOut()}
-                  >
-                    退出登录
-                  </button>
-                )}
                 {demo && (
                   <button
                     className="reset"
@@ -362,6 +358,7 @@ function Workspace({ demo: local }: { demo: boolean }) {
                         confirm("清除本机演示数据并恢复示例？云端不会变更。")
                       ) {
                         localStorage.removeItem(demoKey);
+                        localStorage.removeItem("alpha.demo.identity");
                         localStorage.removeItem("alpha.rewards.true");
                         location.reload();
                       }
