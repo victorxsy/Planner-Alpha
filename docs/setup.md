@@ -10,6 +10,14 @@ The [public demo](https://victorxsy.github.io/Planner-Alpha/) runs with local fi
 4. **仅旧库需要**。在 Authentication → Users 中核对本人邮箱，复制对应 UUID。打开 [导入脚本](../supabase/import_legacy.sql)，在 SQL Editor 中把 `REPLACE_WITH_VERIFIED_OWNER_UUID` 替换为该 UUID 后运行一次。不要把修改后的脚本提交到 Git。脚本要求旧积分表恰好一行、目标账号没有任务、日程、日志或流水。历史积分作为期初余额导入，不会再按已完成任务重复计分。
 5. 刷新应用，对照旧库核对记录数量、日期和积分。使用第二个测试账号检查无法看到第一个账号的记录。检查未登录请求无法再查询四张旧表。历史浏览器本地的奖励清单没有自动导入。不要在未核对前删除旧表。
 
+## 正式部署与验收
+
+GitHub Pages 发布独立的静态演示版。Vercel 从同一仓库的 main 分支构建 Next.js 应用，使用默认的 `npm run build`。在 Production 环境设置 `NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_ANON_KEY` 和 `NEXT_PUBLIC_PRIVATE_SYNC=1`，修改后重新部署。最后一个变量是公开的功能开关，不能用来存放密钥。
+
+- 用无痕窗口打开根路径，应看到登录页。访问 `/?demo=1` 应看到演示工作区。两个入口分别验证，避免把演示数据误认为云端数据。
+- 用已有账号登录，选择有历史记录的日期，刷新核对积分和任务。点击侧栏头像可查看所选周的统计，昵称和预设头像保存在当前用户的 Auth 元数据中。
+- 开放邮箱注册前，在 Supabase Auth 核对 Site URL 和允许的回调地址，实际测试一封验证邮件。正式站默认关闭付费 AI，普通保存日志不需要模型密钥。
+
 ## Configuration
 
 - Without both Supabase settings, the application opens a local demo. Add `?demo=1` to explicitly bypass cloud sign-in. Resetting the demo never touches cloud data.
